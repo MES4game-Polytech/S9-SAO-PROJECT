@@ -175,10 +175,17 @@ Stream : `EVENTS_STREAM` (défaut `polybird:events`). Enveloppe :
 | Consomme | `payment.failed` | `{ paymentId, referenceId, userId, amountCents, reason }` | passe un `PENDING` en `FAILED` |
 | Publie | `subscription.activated` | `{ subscriptionId, userId, plan, startsAt, endsAt }` | `post` et `event` accordent les droits premium |
 | Publie | `subscription.cancelled` | `{ subscriptionId, userId, cancelledAt }` | `post` et `event` révoquent les droits |
-| Publie *(optionnel)* | `subscription.payment_failed` | `{ subscriptionId, userId, reason }` | `notification` informe l'utilisateur |
+
+Une version précédente de ce document prévoyait aussi un événement
+`subscription.payment_failed` pour prévenir l'utilisateur. Il n'est pas publié : le
+contrat inter-groupes définit `notification.requested`, et `payment` publie déjà son
+propre `payment.failed`. Voir
+[005 — `notification.requested` plutôt qu'un événement maison](decisions/005-notification-requested-plutot-quun-evenement-maison.md).
 
 - Consumer group : `subscription` (`XGROUP CREATE ... MKSTREAM`).
 - `XREADGROUP ... >`, `XACK` après traitement réussi, `XAUTOCLAIM` des orphelins.
+- Une enveloppe illisible est copiée dans `<EVENTS_STREAM>:dead` puis acquittée : elle ne
+  peut pas se relire toute seule, et bloquerait la file derrière elle.
 - Un événement `payment.*` n'est pris en compte que si `referenceId` correspond à un abonnement
   existant **et** si `userId` correspond.
 - `requestId` est repris du `x-request-id` de la requête d'origine et propagé dans les événements

@@ -3,13 +3,304 @@ info:
   title: PolyBird — Subscription API
   version: 1.0.0
   description: |
-    Service central de gestion des abonnements premium de PolyBird.
+    Service central de PolyBird : gestion des abonnements premium.
 
-    Les chemins seront ajoutés au fur et à mesure de l'implémentation.
-    Le modèle métier et les routes prévues sont décrits dans `domain-model.md`.
+    Le premium donne le droit de créer des événements et de publier sans limite de
+    caractères. `post` et `event` ne lisent jamais la base de ce service : ils
+    consomment `subscription.activated` et `subscription.cancelled`.
+
+    **Modèle** — un abonnement naît `PENDING`, devient `ACTIVE` si le paiement
+    réussit, `FAILED` s'il échoue explicitement. Un `ACTIVE` peut être `CANCELLED`.
+    `FAILED` et `CANCELLED` sont terminaux. Un utilisateur ne porte qu'un seul
+    abonnement `PENDING` ou `ACTIVE` à la fois (vérifié par le cas d'usage **et**
+    par un index unique partiel en base).
+
+    **Formules** — `PREMIUM_MONTHLY` 30 jours 499 c, `PREMIUM_YEARLY` 365 jours
+    4 999 c. Le prix et la durée sont calculés côté serveur : le corps d'une
+    création ne contient jamais de montant.
+
+    Voir `docs/domain-model.md` pour le modèle complet et ses justifications.
 servers:
-  - url: /api/v1
+  - url: http://localhost:8080/api/v1
+    description: Via le gateway
+  - url: http://localhost:3000/api/v1
+    description: Service direct (port de conteneur)
 tags:
   - name: subscriptions
     description: Abonnements premium
-paths: {}
+  - name: exploitation
+    description: Sondes et documentation
+
+paths:
+  /subscriptions:
+    post:
+      tags: [subscriptions]
+      summary: Souscrire un abonnement et le faire payer
+      description: |
+        Crée l'abonnement `PENDING`, appelle `payment` en synchrone (timeout +
+        retry) et applique la transition. Trois issues :
+
+        - paiement accepté → `201` avec `status: ACTIVE`, `subscription.activated` publié ;
+        - paiement refusé → `201` quand même avec `status: FAILED` et `failureReason`
+          (la ressource existe, son état est terminal) ;
+        - `payment` injoignable après retries → `503` et l'abonnement **reste
+          `PENDING`** : l'issue est inconnue, pas négative. L'événement
+          `payment.succeeded` / `payment.failed` tranchera plus tard.
+      operationId: createSubscription
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSubscriptionInput' }
+      responses:
+        '201':
+          description: Abonnement créé (état `ACTIVE` ou `FAILED`)
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL de la ressource créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+    get:
+      tags: [subscriptions]
+      summary: Lister les abonnements
+      description: |
+        Un utilisateur ne voit que ses propres abonnements. Un admin voit tout,
+        ou seulement le propriétaire désigné par `userId`.
+      operationId: listSubscriptions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/SubscriptionStatus' }
+        - name: sort
+          in: query
+          description: Champ, ou `-champ` pour le sens décroissant.
+          schema:
+            type: string
+            enum: [createdAt, -createdAt, startsAt, -startsAt]
+            default: -createdAt
+        - name: userId
+          in: query
+          description: Filtre réservé au rôle admin ; ignoré pour un utilisateur normal.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Page de résultats
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubscriptionPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /subscriptions/{id}:
+    parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
+    get:
+      tags: [subscriptions]
+      summary: Détail d'un abonnement
+      description: Propriétaire ou admin.
+      operationId: getSubscription
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Abonnement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /subscriptions/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
+    post:
+      tags: [subscriptions]
+      summary: Résilier un abonnement actif
+      description: |
+        `ACTIVE → CANCELLED`, immédiat, et publie `subscription.cancelled` pour que
+        `post` et `event` révoquent les droits. Un abonnement qui n'est pas `ACTIVE`
+        répond `409` : l'action est honnête sur l'état courant plutôt qu'un `PATCH`.
+      operationId: cancelSubscription
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Abonnement résilié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /health:
+    servers: [{ url: http://localhost:3000 }]
+    get:
+      tags: [exploitation]
+      summary: Liveness
+      description: Le processus répond. Publique, sonde Docker.
+      security: []
+      responses:
+        '200':
+          description: Vivant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  service: { type: string }
+
+  /ready:
+    servers: [{ url: http://localhost:3000 }]
+    get:
+      tags: [exploitation]
+      summary: Readiness
+      description: Base et bus d'événements réellement testés ; `503` si l'un manque.
+      security: []
+      responses:
+        '200':
+          description: Prêt à servir
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessReport' }
+        '503':
+          description: Dépendance manquante
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessReport' }
+
+  /docs:
+    servers: [{ url: http://localhost:3000 }]
+    get:
+      tags: [exploitation]
+      summary: Cette documentation, servie par le service
+      security: []
+      responses:
+        '200': { description: Swagger UI }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 signé avec le `JWT_SECRET` partagé de la plateforme. Claims lues :
+        `sub` (identifiant utilisateur, obligatoire) et `role` (`user` par défaut,
+        `admin`). Émis par `auth` ; le `userId` n'est jamais pris dans le corps.
+
+  parameters:
+    SubscriptionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    SubscriptionPlan:
+      type: string
+      enum: [PREMIUM_MONTHLY, PREMIUM_YEARLY]
+
+    SubscriptionStatus:
+      type: string
+      enum: [PENDING, ACTIVE, FAILED, CANCELLED]
+      description: |
+        `PENDING` en attente de paiement · `ACTIVE` droits ouverts · `FAILED`
+        paiement refusé (terminal) · `CANCELLED` résilié (terminal).
+
+    CreateSubscriptionInput:
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: { $ref: '#/components/schemas/SubscriptionPlan' }
+
+    Subscription:
+      type: object
+      required: [id, userId, plan, status, priceCents, currency, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid, description: Propriétaire, lu dans le JWT. }
+        plan: { $ref: '#/components/schemas/SubscriptionPlan' }
+        status: { $ref: '#/components/schemas/SubscriptionStatus' }
+        priceCents: { type: integer, description: Recopié du catalogue à la création. }
+        currency: { type: string, examples: [EUR] }
+        paymentId: { type: [string, 'null'] }
+        failureReason: { type: [string, 'null'] }
+        startsAt: { type: [string, 'null'], format: date-time }
+        endsAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            `startsAt` + durée du plan. Informatif en v1 : aucun job n'expire
+            automatiquement un abonnement.
+        cancelledAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    SubscriptionPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Subscription' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, description: Total filtré, indépendamment de la page. }
+
+    ReadinessReport:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        service: { type: string }
+        checks:
+          type: object
+          properties:
+            database: { $ref: '#/components/schemas/CheckReport' }
+            events: { $ref: '#/components/schemas/CheckReport' }
+        requestId: { type: string }
+
+    CheckReport:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, error] }
+        detail: { type: string }
+
+    Problem:
+      type: object
+      description: RFC 9457 — format d'erreur unique de la plateforme.
+      properties:
+        type: { type: string, examples: [https://polybird/errors/subscription-not-found] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string, description: Repris du `x-request-id` reçu, ou créé. }
+
+  responses:
+    Problem:
+      description: Erreur au format problem+json
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Jeton absent, invalide ou expiré
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
