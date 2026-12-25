@@ -14,11 +14,22 @@ export type PaymentOutcome =
   | { status: 'FAILED'; paymentId: string; reason: string };
 
 /**
+ * Contexte d'appel, séparé de la demande de paiement : `payment` identifie le
+ * payeur d'après le JWT qu'on lui présente (contrat annexe B.2, idempotence sur
+ * `(referenceId, userId)`), donc c'est le jeton de l'appelant qu'on relance, pas
+ * un jeton de service. Le `requestId` de corrélation voyage avec lui.
+ */
+export interface PaymentCallContext {
+  authorization?: string;
+  requestId?: string;
+}
+
+/**
  * PORT vers le service payment (service sous contrat, appel synchrone).
  * L'implémentation s'occupe du timeout, des retries et de l'authentification.
  */
 export interface PaymentGateway {
-  pay(request: PaymentRequest): Promise<PaymentOutcome>;
+  pay(request: PaymentRequest, context?: PaymentCallContext): Promise<PaymentOutcome>;
 }
 
 /**

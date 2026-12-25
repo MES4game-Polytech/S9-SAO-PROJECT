@@ -10,6 +10,11 @@ export interface CreateSubscriptionCommand {
   userId: string;
   plan: string;
   requestId?: string;
+  /**
+   * Bearer token de l'appelant, relayé à `payment` : le service sous contrat
+   * identifie le payeur d'après le JWT présenté, pas d'après un champ du corps.
+   */
+  authorization?: string;
   now?: Date;
 }
 
