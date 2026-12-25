@@ -14,10 +14,10 @@ const Env = z.object({
   DATABASE_URL: z.url(),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
-  JWT_ISSUER: z.string().default('polyshop-auth'),
+  JWT_ISSUER: z.string().default('polybird-auth'),
 
   REDIS_URL: z.url().default('redis://localhost:6379'),
-  EVENTS_STREAM: z.string().default('polyshop:events'),
+  EVENTS_STREAM: z.string().default('polybird:events'),
 
   PAYMENT_URL: z.url(),
   PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(100).default(2000),

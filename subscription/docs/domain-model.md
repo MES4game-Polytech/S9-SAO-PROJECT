@@ -166,7 +166,7 @@ Format `application/problem+json` :
 
 ## 6. Événements (Redis Streams)
 
-Stream : `EVENTS_STREAM` (défaut `polyshop:events`). Enveloppe :
+Stream : `EVENTS_STREAM` (défaut `polybird:events`). Enveloppe :
 `{ id, type, occurredAt, requestId?, payload }`, sérialisée dans les champs `type` et `event`.
 
 | Sens | Type | Payload | Usage |
