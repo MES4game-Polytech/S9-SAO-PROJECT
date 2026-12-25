@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+
 import { SubscriptionModule } from './contexts/subscription/subscription.module.js';
+import { HealthController } from './infrastructure/http/health.controller.js';
+import { ProblemJsonFilter } from './infrastructure/http/problem-json.filter.js';
 
 /**
  * Composition root racine du service.
@@ -9,5 +13,11 @@ import { SubscriptionModule } from './contexts/subscription/subscription.module.
  */
 @Module({
   imports: [SubscriptionModule],
+  controllers: [HealthController],
+  providers: [
+    // APP_FILTER plutôt qu'app.useGlobalFilters() : le filtre reste injectable
+    // donc testable dans un contexte Nest.
+    { provide: APP_FILTER, useClass: ProblemJsonFilter },
+  ],
 })
 export class AppModule {}

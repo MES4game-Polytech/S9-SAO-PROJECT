@@ -5,8 +5,18 @@ consultation, annulation).
 
 ## Statut
 
-Squelette NestJS uniquement : structure, configuration, schéma Prisma et briques de base.
-Aucune route HTTP ni logique métier n'est encore implémentée.
+**Domaine et cas d'usage écrits et testés** (37 tests unitaires, aucun dépendance externe) : entité
+`Subscription` et ses transitions, catalogue de plans, erreurs métier portant leur code HTTP,
+`CreateSubscription`, `CancelSubscription`, `GetSubscription`, `ListSubscriptions`, et les gestionnaires
+de `payment.succeeded` / `payment.failed`.
+
+**Infrastructure : socle HTTP seulement.** Sont en place — `GET /health`, logs structurés (pino),
+corrélation `x-request-id` lue et propagée, erreurs uniformes en `application/problem+json`. Restent à
+câbler : guard JWT, contrôleurs et DTO, repository Prisma et migration, adaptateur `payment`
+(timeout + retry), publisher et consommateur Redis Streams, `/docs`, `/ready`.
+
+Le modèle métier, les états, l'API prévue et le catalogue d'événements sont figés dans
+[docs/domain-model.md](docs/domain-model.md) : c'est la référence, le code en découle.
 
 ## Stack
 

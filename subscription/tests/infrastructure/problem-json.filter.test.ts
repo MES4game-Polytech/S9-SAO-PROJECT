@@ -1,0 +1,102 @@
+import { type ArgumentsHost, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+
+import { PaymentUnavailable } from '../../src/contexts/subscription/domain/payment-gateway.js';
+import { SubscriptionNotFound } from '../../src/contexts/subscription/domain/subscription.errors.js';
+import { ProblemJsonFilter } from '../../src/infrastructure/http/problem-json.filter.js';
+
+interface Captured {
+  status?: number;
+  contentType?: string;
+  body?: Record<string, unknown>;
+}
+
+/**
+ * Le filtre ne se teste pas en HTTP : on lui tend l'exception et un
+ * `ArgumentsHost` faux, et on regarde ce qu'il écrit sur la réponse.
+ */
+function render(exception: unknown, url = '/api/v1/subscriptions'): Captured {
+  const captured: Captured = {};
+
+  const res = {
+    status(code: number) {
+      captured.status = code;
+      return res;
+    },
+    type(value: string) {
+      captured.contentType = value;
+      return res;
+    },
+    json(body: Record<string, unknown>) {
+      captured.body = body;
+      return res;
+    },
+  };
+
+  const req = { originalUrl: url, requestId: 'req-1' };
+  const host = {
+    switchToHttp: () => ({
+      getResponse: () => res,
+      getRequest: () => req,
+    }),
+  } as unknown as ArgumentsHost;
+
+  new ProblemJsonFilter().catch(exception, host);
+
+  return captured;
+}
+
+describe('ProblemJsonFilter', () => {
+  it('rend une erreur du domaine dans le format du contrat', () => {
+    const problem = render(new SubscriptionNotFound('3f2a1c88-0000-4000-8000-000000000001'));
+
+    expect(problem.status).toBe(404);
+    expect(problem.contentType).toBe('application/problem+json');
+    expect(problem.body).toEqual({
+      type: 'https://polybird/errors/subscription-not-found',
+      title: 'Subscription Not Found',
+      status: 404,
+      detail: 'Subscription with id 3f2a1c88-0000-4000-8000-000000000001 not found',
+      instance: '/api/v1/subscriptions',
+      requestId: 'req-1',
+    });
+  });
+
+  it('conserve le 503 de PaymentUnavailable, avec son slug', () => {
+    const problem = render(new PaymentUnavailable('ref-42'));
+
+    expect(problem.status).toBe(503);
+    expect(problem.body?.['type']).toBe('https://polybird/errors/payment-unavailable');
+  });
+
+  it('aligne les erreurs Nest sur le même format', () => {
+    const problem = render(new HttpException('Cannot GET /nope', HttpStatus.NOT_FOUND), '/nope');
+
+    expect(problem.status).toBe(404);
+    expect(problem.body?.['type']).toBe('https://polybird/errors/http-404');
+    expect(problem.body?.['title']).toBe('Not Found');
+    expect(problem.body?.['detail']).toBe('Cannot GET /nope');
+  });
+
+  it('joint les messages de validation en tableau', () => {
+    const problem = render(
+      new HttpException({ message: ['plan must be a known plan', 'currency must be EUR'] }, HttpStatus.BAD_REQUEST),
+    );
+
+    expect(problem.body?.['detail']).toBe('plan must be a known plan, currency must be EUR');
+  });
+
+  it('remplace une exception inconnue par un 500 dont la cause part dans les logs, pas dans la réponse', () => {
+    // Sans stub, le filtre écrit sa pile d'appel dans la sortie des tests.
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const problem = render(new Error('connection string leaked=db://user:pass'));
+
+    expect(problem.status).toBe(500);
+    expect(problem.body?.['detail']).toBe('An unexpected error occurred.');
+    expect(JSON.stringify(problem.body)).not.toContain('leaked');
+    expect(logged).toHaveBeenCalledOnce();
+
+    logged.mockRestore();
+  });
+});
