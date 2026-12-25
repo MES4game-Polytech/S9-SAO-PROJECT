@@ -2,6 +2,19 @@ import type { Page } from '../../../shared/page.js';
 import type { Subscription } from './subscription.js';
 import type { SubscriptionStatus } from './subscription-status.js';
 
+/** Jeton d'injection du port : les cas d'usage restent vierges de toute dépendance Nest. */
+export const SUBSCRIPTION_REPOSITORY = Symbol('SUBSCRIPTION_REPOSITORY');
+
+/** Ordres acceptés par la liste, notation `champ` / `-champ` (convention du cours). */
+export const SUBSCRIPTION_SORTS = [
+  'createdAt',
+  '-createdAt',
+  'startsAt',
+  '-startsAt',
+] as const;
+
+export type SubscriptionSort = (typeof SUBSCRIPTION_SORTS)[number];
+
 /** Filtres et pagination d'une liste d'abonnements. */
 export interface SubscriptionQuery {
   /** Absent = pas de filtre par propriétaire : réservé au rôle admin. */
@@ -9,6 +22,8 @@ export interface SubscriptionQuery {
   status?: SubscriptionStatus;
   page: number;
   pageSize: number;
+  /** Défaut : `-createdAt`. */
+  sort?: SubscriptionSort;
 }
 
 /**

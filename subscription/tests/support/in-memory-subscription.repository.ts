@@ -1,4 +1,8 @@
-import type { SubscriptionQuery, SubscriptionRepository } from '../../src/contexts/subscription/domain/subscription.repository.js';
+import type {
+  SubscriptionQuery,
+  SubscriptionRepository,
+  SubscriptionSort,
+} from '../../src/contexts/subscription/domain/subscription.repository.js';
 import type { SubscriptionStatus } from '../../src/contexts/subscription/domain/subscription-status.js';
 import { Subscription, type SubscriptionProps } from '../../src/contexts/subscription/domain/subscription.js';
 import type { Page } from '../../src/shared/page.js';
@@ -10,6 +14,11 @@ import type { Page } from '../../src/shared/page.js';
  */
 export class InMemorySubscriptionRepository implements SubscriptionRepository {
   private readonly rows = new Map<string, SubscriptionProps>();
+
+  /** Vider la table entre deux tests, comme le ferait un truncate d'intégration. */
+  clear(): void {
+    this.rows.clear();
+  }
 
   async create(subscription: Subscription): Promise<void> {
     this.rows.set(subscription.id, subscription.toProps());
@@ -40,7 +49,7 @@ export class InMemorySubscriptionRepository implements SubscriptionRepository {
     const filtered = [...this.rows.values()]
       .filter((row) => query.userId === undefined || row.userId === query.userId)
       .filter((row) => query.status === undefined || row.status === query.status)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      .sort(compareOf(query.sort ?? '-createdAt'));
 
     const start = (query.page - 1) * query.pageSize;
 
@@ -51,4 +60,31 @@ export class InMemorySubscriptionRepository implements SubscriptionRepository {
       total: filtered.length,
     };
   }
+}
+
+/**
+ * Miroir de l'`orderBy` de l'adaptateur Prisma : un test qui passe sur la
+ * mémoire doit passer sur la base, donc les deux trient pareil — y compris le
+ * départage par `createdAt` quand on trie sur une colonne nullable.
+ */
+function compareOf(sort: SubscriptionSort): (a: SubscriptionProps, b: SubscriptionProps) => number {
+  const direction = sort.startsWith('-') ? -1 : 1;
+  const field = sort.replace(/^-/, '') as 'createdAt' | 'startsAt';
+
+  return (a, b) => {
+    if (field === 'startsAt') {
+      // Les PENDING ont startsAt NULL : ils groupent en tête ou en queue, puis
+      // se départagent à l'ancienneté, comme dans la requête SQL.
+      if (a.startsAt?.getTime() !== b.startsAt?.getTime()) {
+        const left = a.startsAt?.getTime() ?? -Infinity;
+        const right = b.startsAt?.getTime() ?? -Infinity;
+
+        return direction * (left - right);
+      }
+
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    }
+
+    return direction * (a.createdAt.getTime() - b.createdAt.getTime());
+  };
 }
