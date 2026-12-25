@@ -9,9 +9,12 @@
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
+    "dev:token": "tsx scripts/dev-token.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "test": "vitest run",
+    "test:db": "vitest run tests/persistence",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:watch": "vitest",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
