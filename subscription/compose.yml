@@ -1,0 +1,83 @@
+# Développement local du seul service `subscription`.
+#
+#   cd subscription && cp .env.example .env && docker compose up -d --build
+#   curl localhost:3005/ready
+#
+# Le `compose.yml` de la racine du dépôt reste celui du groupe : il assemble tous
+# les services. Celui-ci sert à faire tourner *seul* le service central, avec ses
+# deux dépendances, pendant que les autres services sont encore en chantier.
+# Le bloc à intégrer à la racine est documenté dans README.md.
+name: polybird-subscription
+
+x-subscription-env: &subscription-env
+  DATABASE_URL: postgresql://polybird:${POSTGRES_PASSWORD:?définir dans .env}@subscription-db:5432/subscriptions
+  # Même secret que `auth` : c'est ce qui rend ses tokens acceptés ici (annexe B.1).
+  JWT_SECRET: ${JWT_SECRET:?définir dans .env}
+  JWT_ISSUER: polybird-auth
+  REDIS_URL: redis://redis:6379
+  EVENTS_STREAM: polybird:events
+  # Le service `payment` du groupe quand il tourne dans le même réseau ; une URL
+  # dans .env permet de brancher un bouchon ou le `payment` d'un autre dépôt.
+  PAYMENT_URL: ${PAYMENT_URL:-http://payment:3000}
+  PAYMENT_TIMEOUT_MS: 2000
+  PAYMENT_RETRIES: 2
+  CORS_ORIGINS: http://localhost:5173
+  LOG_LEVEL: info
+
+services:
+  # ---------- base du service ----------
+  subscription-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: polybird
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: subscriptions
+    volumes:
+      - subscription-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U polybird -d subscriptions"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # Job éphémère : applique les migrations puis s'arrête. Le service n'a ainsi
+  # jamais à disputer le schéma à lui-même au démarrage.
+  subscription-migrate:
+    build:
+      context: .
+      target: build
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment: *subscription-env
+    depends_on:
+      subscription-db:
+        condition: service_healthy
+
+  subscription:
+    build: .
+    image: polybird/subscription:1.0
+    ports:
+      - "3005:3000" # publié 3005 en dev, 3000 en interne (convention annexe B.1)
+    environment: *subscription-env
+    depends_on:
+      subscription-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  # Bus d'événements de la plateforme : un seul Redis, partagé par tous les
+  # services, un stream et un consumer group par service.
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  subscription-data:
+  redis-data:
