@@ -95,6 +95,20 @@ describe('payment.succeeded', () => {
     ).resolves.toBe('unknown-subscription');
   });
 
+  it('écarte un paiement dont le payeur n’est pas le propriétaire', async () => {
+    const { subscriptions, events, onSucceeded } = await seed('PENDING');
+
+    const result = await onSucceeded.execute(
+      succeeded({ userId: '99999999-9999-4999-8999-999999999999' }),
+      { now: NOW },
+    );
+
+    expect(result).toBe('user-mismatch');
+    const stored = await subscriptions.findById(SUBSCRIPTION_ID);
+    expect(stored?.status).toBe('PENDING');
+    expect(events.published).toHaveLength(0);
+  });
+
   it('ne publie qu’une fois sur deux deliveries identiques', async () => {
     const { events, onSucceeded } = await seed('PENDING');
 
@@ -117,6 +131,20 @@ describe('payment.failed', () => {
     expect(stored?.status).toBe('FAILED');
     expect(stored?.failureReason).toBe('insufficient_funds');
     expect(events.published).toHaveLength(0);
+  });
+
+  it('écarte un échec dont le payeur n’est pas le propriétaire', async () => {
+    const { subscriptions, onFailed } = await seed('PENDING');
+
+    const result = await onFailed.execute(
+      failed({ userId: '99999999-9999-4999-8999-999999999999' }),
+      { now: NOW },
+    );
+
+    expect(result).toBe('user-mismatch');
+    const stored = await subscriptions.findById(SUBSCRIPTION_ID);
+    expect(stored?.status).toBe('PENDING');
+    expect(stored?.failureReason).toBeNull();
   });
 
   it('ignore un échec qui arrive après une activation', async () => {

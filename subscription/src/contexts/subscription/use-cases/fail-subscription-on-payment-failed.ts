@@ -11,6 +11,11 @@ export class FailSubscriptionOnPaymentFailed {
   ): Promise<HandlingResult> {
     const subscription = await this.subscriptions.findById(payload.referenceId);
     if (!subscription) return 'unknown-subscription';
+
+    // Même garde que pour l'activation : un échec de paiement qui ne concerne pas
+    // ce payeur ne doit pas condamner l'abonnement d'un autre.
+    if (subscription.userId !== payload.userId) return 'user-mismatch';
+
     if (subscription.status !== 'PENDING') return 'already-processed';
 
     subscription.fail(payload.reason, options.now ?? new Date());

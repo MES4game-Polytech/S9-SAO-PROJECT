@@ -17,6 +17,11 @@ export class ActivateSubscriptionOnPaymentSucceeded {
     const subscription = await this.subscriptions.findById(payload.referenceId);
     if (!subscription) return 'unknown-subscription';
 
+    // Le contrat lie un paiement à un payeur. Si les deux ne désignent pas le même
+    // utilisateur, l'un des deux ment, et aucun abonnement ne doit passer en ACTIVE
+    // là-dessus : l'identifiant de l'abonnement est un UUID v7, donc trouvable.
+    if (subscription.userId !== payload.userId) return 'user-mismatch';
+
     // La voie synchrone a déjà activé la plupart des abonnements : un événement
     // en double est un fait déjà connu, pas une erreur à faire remonter.
     if (subscription.status !== 'PENDING') return 'already-processed';
