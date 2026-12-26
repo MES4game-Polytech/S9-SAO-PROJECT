@@ -132,6 +132,19 @@ describe('Lecture de l’API subscription (e2e)', () => {
     expect(response.body.detail).toContain('pageSize');
   });
 
+  it('refuse un numéro de page hors bornes plutôt que de partir en 500', async () => {
+    // Sans plafond, `?page=9e306` devient un `skip` infini rejeté par Prisma :
+    // une erreur interne pour une query légitime en apparence. Un offset de
+    // quelques milliards, lui, ferait scaner la table sur une seule requête.
+    const response = await http()
+      .get('/api/v1/subscriptions')
+      .query({ page: 1_000_001 })
+      .set('Authorization', bearer(randomUUID()))
+      .expect(400);
+
+    expect(response.body.detail).toContain('page');
+  });
+
   it('ignore un filtre userId posé par un non-admin', async () => {
     const mine = randomUUID();
     const other = randomUUID();

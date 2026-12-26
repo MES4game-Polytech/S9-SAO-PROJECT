@@ -19,12 +19,16 @@ import { toSubscriptionResponse, type SubscriptionResponse } from './subscriptio
  * `page`/`pageSize` arrivent en chaînes : la coercition est du ressort de la
  * bordure HTTP, jamais du cas d'usage. `pageSize` est borné à 100 comme ailleurs
  * dans la plateforme, pour qu'une liste ne puisse pas demander toute la table.
- * `strip()` refuse en plus tout champ inconnu : un `priceCents` envoyé par un
- * client curieux ne doit pas voyager jusqu'au domaine.
+ * `page` est borné à 100 000 : sans plafond, `?page=9e306` donnera un `skip`
+ * infini rejeté par Prisma (donc un 500), et un offset de quelques milliards
+ * ferait scaner la table entière sur une seule requête.
+ * `.strict()` refuse en plus tout champ inconnu : un `priceCents` envoyé par un
+ * client curieux ne doit pas voyager jusqu'au domaine, et un `?utm_source=` collé
+ * par un navigateur sur une URL d'API est une erreur, pas un filtrage implicite.
  */
 const ListQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(100_000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
     status: z.enum(['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED']).optional(),
     sort: z.enum(SUBSCRIPTION_SORTS).default('-createdAt'),
