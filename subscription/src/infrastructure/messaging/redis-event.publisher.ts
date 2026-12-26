@@ -17,14 +17,28 @@ export class RedisEventPublisher implements EventPublisher {
   constructor(private readonly redis: RedisService) {}
 
   async publish(event: DomainEvent): Promise<void> {
-    const id = await this.redis.client.xAdd(this.redis.stream, '*', {
-      type: event.type,
-      event: JSON.stringify(event),
-    });
+    try {
+      const id = await this.redis.client.xAdd(this.redis.stream, '*', {
+        type: event.type,
+        event: JSON.stringify(event),
+      });
 
-    this.logger.log(
-      { eventType: event.type, eventId: event.id, streamId: id, requestId: event.requestId },
-      `publié sur ${this.redis.stream}`,
-    );
+      this.logger.log(
+        { eventType: event.type, eventId: event.id, streamId: id, requestId: event.requestId },
+        `publié sur ${this.redis.stream}`,
+      );
+    } catch (error) {
+      // publish() est appelé après la transition, déjà validée en base. Faire
+      // remonter l'erreur tournerait le succès en 500 : l'appelant relancerait,
+      // recevrait 409, et ne pourrait plus distinguer « rien n'est fait » de
+      // « tout est fait, rien que l'événement manque ». Redis en panne est un
+      // incident d'exploitation (log ERROR + /ready en 503), pas une erreur du
+      // client. Contrepartie assumée, sans table d'émission : cet événement-là
+      // est perdu, la base reste la seule vérité.
+      this.logger.error(
+        { err: error, eventType: event.type, eventId: event.id, requestId: event.requestId },
+        "publication échouée : la transition est écrite, le fait n'a pas été émis",
+      );
+    }
   }
 }

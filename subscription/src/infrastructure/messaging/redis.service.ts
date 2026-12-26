@@ -13,6 +13,13 @@ import { config } from '../../config.js';
  * Forme des messages, imposée par le contrat inter-groupes : deux champs par
  * entrée XADD, `type` (pour filtrer à l'œil dans RedisInsight) et `event`
  * (l'enveloppe complète en JSON).
+ *
+ * Hypothèse d'exploitation à connaître : `onModuleInit` ne rejoue pas. Si Redis
+ * n'est pas joignable au démarrage, la connexion échoue, le module échoue, et le
+ * service ne démarre pas — la compose s'en charge (`depends_on: service_healthy`),
+ * et dans le cours c'est acceptable. Ce qui est toléré, c'est la coupure *en
+ * cours de route* : la boucle du consommateur attend et réessaie, `ready` passe
+ * en 503, et la voie HTTP continue de répondre.
  */
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
