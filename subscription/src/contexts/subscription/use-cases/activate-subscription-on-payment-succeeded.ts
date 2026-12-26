@@ -19,7 +19,8 @@ export class ActivateSubscriptionOnPaymentSucceeded {
 
     // Le contrat lie un paiement à un payeur. Si les deux ne désignent pas le même
     // utilisateur, l'un des deux ment, et aucun abonnement ne doit passer en ACTIVE
-    // là-dessus : l'identifiant de l'abonnement est un UUID v7, donc trouvable.
+    // là-dessus. Le contrat ne fixe le format d'aucun des deux : la comparaison se
+    // fait telle quelle, sans normalisation, et un écart de casse est un écart.
     if (subscription.userId !== payload.userId) return 'user-mismatch';
 
     // La voie synchrone a déjà activé la plupart des abonnements : un événement

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 
@@ -49,7 +51,12 @@ interface StreamMessage {
 @Injectable()
 export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PaymentEventsConsumer.name);
-  private readonly consumerName = `${config.SERVICE_NAME}-${process.pid}`;
+  // Le pid ne suffit pas à distinguer deux exemplaires du même service : dans un
+  // conteneur, le processus principal est presque toujours le pid 1. Deux
+  // répliques portant le même nom de consommateur, les entrées en attente de
+  // l'une deviennent revendiquables par l'autre et le `delivery-count` ne veut
+  // plus rien dire. Le suffixe aléatoire rend chaque exemplaire identifiable.
+  private readonly consumerName = `${config.SERVICE_NAME}-${process.pid}-${randomUUID().slice(0, 8)}`;
   private running = false;
   private loop: Promise<void> | undefined;
 
@@ -163,11 +170,24 @@ export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
     const payload = verifierPayload(envelope.type, envelope.payload);
 
     if (!payload.ok) {
-      // Un `referenceId` qui n'est pas un UUID ne lèverait qu'une erreur de type
-      // côté base, donc ressemblerait à une panne : sans acquittement, le message
-      // repasserait à l'infini. La forme est vérifiée avant le métier, et ce qui
-      // est mal formé part au dead-letter comme une enveloppe abîmée.
+      // Un payload sans ses clefs ne sera jamais traitable, et le faire passer
+      // au cas d'usage ne produirait qu'une erreur de base, confondue avec une
+      // panne : sans acquittement le message repasserait à l'infini. Ce qui est
+      // mal formé part au dead-letter, comme une enveloppe abîmée.
       await this.deadLetter(message.id, fields, `payload invalide : ${payload.motif}`);
+      return;
+    }
+
+    const { referenceId, userId } = payload.data as { referenceId: string; userId: string };
+
+    if (!estUnIdentifiantNousPouvantAppartenir(referenceId) || !estUnIdentifiantNousPouvantAppartenir(userId)) {
+      // Le stream est partagé : `payment` publie aussi pour d'autres hôtes, dont
+      // les références ne sont pas des UUID (`ref-123` chez le script du cours).
+      // Ces événements sont conformes, seulement pas pour nous — un acquittement
+      // silencieux, pas un dead-letter qui grossirait à chaque paiement de la
+      // plateforme. C'est aussi ce qui protège la base d'un `findById('')`.
+      this.logger.debug({ streamId: message.id, referenceId }, 'payment.* ne nous concernant pas');
+      await this.ack(message.id);
       return;
     }
 
@@ -237,24 +257,40 @@ export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
 }
 
 /**
- * Forme attendue des payloads du contrat. On ne vérifie que ce dont le traitement
- * a besoin — `amountCents` est informatif ici, le prix d'un abonnement se lit dans
- * le catalogue — mais les deux identifiants sont vérifiés : ils servent de clefs,
- * et un UUID malformé ferait échouer la base, ce qui se confondrait avec une panne.
+ * Forme attendue des payloads du contrat : `paymentId` et `referenceId` présents,
+ * `reason` pour l'échec. On ne vérifie que ce dont le traitement a besoin —
+ * `amountCents` est informatif ici, le prix d'un abonnement se lit dans le
+ * catalogue.
+ *
+ * Les identifiants sont validés comme chaînes non vides, pas comme UUID : le
+ * contrat déclare `referenceId` opaque (EVENTS.md) et ne fixe aucun format à
+ * `userId`. Exiger un UUID ici enverrait au dead-letter des événements conformes
+ * destinés à un autre hôte du stream partagé. La forme UUID est vérifiée plus
+ * loin, comme question « est-ce pour nous ? », et non comme faute.
  */
 const PAYLOADS_ATTENDUS: Record<string, z.ZodType> = {
   [PAYMENT_EVENT_TYPES.SUCCEEDED]: z.object({
     paymentId: z.string().min(1),
-    referenceId: z.uuid(),
-    userId: z.uuid(),
+    referenceId: z.string().min(1),
+    userId: z.string().min(1),
   }),
   [PAYMENT_EVENT_TYPES.FAILED]: z.object({
     paymentId: z.string().min(1),
-    referenceId: z.uuid(),
-    userId: z.uuid(),
+    referenceId: z.string().min(1),
+    userId: z.string().min(1),
     reason: z.string().min(1),
   }),
 };
+
+const UUID = z.uuid();
+
+/**
+ * Nos propres identifiants sont des UUID (clef de `subscriptions`, `sub` du JWT).
+ * Un `referenceId` qui n'en est pas un ne peut donc pas désigner un abonnement
+ * à nous : c'est un `payment.*` publié pour un autre hôte du stream.
+ */
+const estUnIdentifiantNousPouvantAppartenir = (value: string): boolean =>
+  UUID.safeParse(value).success;
 
 function verifierPayload(
   type: string,

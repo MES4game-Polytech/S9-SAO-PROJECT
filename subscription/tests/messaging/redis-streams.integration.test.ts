@@ -55,12 +55,14 @@ describeRedis('Redis Streams : publisher et consommateur (intégration)', () => 
   let consumer: PaymentEventsConsumer;
   let subscriptions: InMemorySubscriptionRepository;
 
-  async function streamEntries(stream: string): Promise<{ id: string; type?: string; event?: string }[]> {
+  async function streamEntries(
+    stream: string,
+  ): Promise<{ id: string; type?: string; event?: string; reason?: string }[]> {
     const range = (await redis.client.xRange(stream, '-', '+')) ?? [];
 
     return range.map((entry) => ({
       id: entry.id,
-      ...(entry.message as { type?: string; event?: string }),
+      ...(entry.message as { type?: string; event?: string; reason?: string }),
     }));
   }
 
@@ -222,22 +224,41 @@ describeRedis('Redis Streams : publisher et consommateur (intégration)', () => 
     expect((await redis.client.xPending(STREAM, GROUP)).pending).toBe(0);
   });
 
-  it('n’empoisonne pas la file sur un identifiant qui n’est pas un UUID', async () => {
-    // `referenceId: ""` est ce que produit un `XADD` dont la variable shell était
-    // vide. La base répondrait une erreur de type, qui ressemblerait à une panne :
-    // sans acquittement, l'entrée repasserait éternellement.
+  it('écarte en silence une référence qui ne peut pas être la nôtre', async () => {
+    // Le contrat déclare `referenceId` opaque : `check-payment.sh` fabrique des
+    // `ref-…`, et le stream est partagé avec les autres hôtes de la plateforme.
+    // Ces événements sont conformes, seulement pas pour nous : acquittés, et
+    // surtout pas envoyés au dead-letter, qui grossirait à chaque paiement
+    // d'un autre service. Ils ne doivent pas non plus atteindre la base, dont
+    // l'erreur de type sur un UUID invalide ressemblerait à une panne.
     await publishRaw('payment.succeeded', {
       id: randomUUID(),
       type: 'payment.succeeded',
       occurredAt: new Date().toISOString(),
-      payload: { paymentId: 'pay-x', referenceId: '', userId: randomUUID(), amountCents: 499 },
+      payload: { paymentId: 'pay-x', referenceId: 'ref-1735123456', userId: randomUUID(), amountCents: 499 },
+    });
+
+    await waitFor(async () => (await redis.client.xPending(STREAM, GROUP)).pending === 0);
+
+    expect(await streamEntries(DEAD_STREAM)).toHaveLength(0);
+    expect((await streamEntries(STREAM)).filter((e) => e.type === 'subscription.activated')).toHaveLength(0);
+  });
+
+  it('envoie au dead-letter un payload sans ses clefs', async () => {
+    // Ni la référence ni le payeur : rien à quoi rattacher un abonnement. Sans
+    // acquittement, l'entrée repasserait éternellement et bloquerait la suite.
+    await publishRaw('payment.succeeded', {
+      id: randomUUID(),
+      type: 'payment.succeeded',
+      occurredAt: new Date().toISOString(),
+      payload: { amountCents: 499 },
     });
 
     await waitFor(async () => (await streamEntries(DEAD_STREAM)).length === 1);
     await waitFor(async () => (await redis.client.xPending(STREAM, GROUP)).pending === 0);
 
     const [dead] = await streamEntries(DEAD_STREAM);
-    expect(dead?.event).toContain('"referenceId":""');
+    expect(dead?.reason).toContain('paymentId');
     expect((await streamEntries(STREAM)).filter((e) => e.type === 'subscription.activated')).toHaveLength(0);
   });
 
