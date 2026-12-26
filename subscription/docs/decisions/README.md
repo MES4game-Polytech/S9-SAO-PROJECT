@@ -12,6 +12,7 @@ dépassée : une décision remplacée garde son numéro et porte la mention *Rem
 | [004](004-index-unique-partiel-pour-un-seul-abonnement-vivant.md) | Index unique partiel pour un seul abonnement vivant | adoptée |
 | [005](005-notification-requested-plutot-quun-evenement-maison.md) | `notification.requested` plutôt qu'un événement maison | adoptée, non implémentée |
 | [006](006-composition-partagee-entre-production-et-tests.md) | Composition partagée entre production et tests | adoptée |
+| [007](007-contenu-invalide-nest-pas-une-panne-technique.md) | Un contenu invalide n'est pas une panne technique | adoptée |
 
 Les deux dernières tiennent à un test qui a échoué. La 004 répond à une course que le
 seul contrôle applicatif ne peut pas fermer ; le premier jeu de données du test

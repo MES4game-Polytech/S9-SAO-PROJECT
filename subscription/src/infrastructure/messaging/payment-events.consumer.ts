@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { z } from 'zod';
 
 import { config } from '../../config.js';
 import { PAYMENT_EVENT_TYPES, type PaymentFailedPayload, type PaymentSucceededPayload } from '../../contexts/subscription/domain/payment-events.js';
@@ -159,13 +160,28 @@ export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    try {
-      const result = await this.dispatch(envelope);
+    const payload = verifierPayload(envelope.type, envelope.payload);
 
-      this.logger.log(
-        { streamId: message.id, eventType: envelope.type, eventId: envelope.id, result },
-        'événement traité',
-      );
+    if (!payload.ok) {
+      // Un `referenceId` qui n'est pas un UUID ne lèverait qu'une erreur de type
+      // côté base, donc ressemblerait à une panne : sans acquittement, le message
+      // repasserait à l'infini. La forme est vérifiée avant le métier, et ce qui
+      // est mal formé part au dead-letter comme une enveloppe abîmée.
+      await this.deadLetter(message.id, fields, `payload invalide : ${payload.motif}`);
+      return;
+    }
+
+    try {
+      const result = await this.dispatch(envelope.type, payload.data, envelope.requestId);
+
+      const log = { streamId: message.id, eventType: envelope.type, eventId: envelope.id, result };
+
+      if (result === 'user-mismatch') {
+        this.logger.warn(log, 'événement écarté : le payeur n’est pas le propriétaire');
+      } else {
+        this.logger.log(log, 'événement traité');
+      }
+
       await this.ack(message.id);
     } catch (error) {
       // Panne technique (base injoignable) : pas d'acquittement, le message
@@ -178,14 +194,18 @@ export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
     return type === PAYMENT_EVENT_TYPES.SUCCEEDED || type === PAYMENT_EVENT_TYPES.FAILED;
   }
 
-  private async dispatch(envelope: Envelope): Promise<HandlingResult> {
-    const options = { requestId: envelope.requestId };
+  private async dispatch(
+    type: string,
+    payload: unknown,
+    requestId?: string,
+  ): Promise<HandlingResult> {
+    const options = { requestId };
 
-    if (envelope.type === PAYMENT_EVENT_TYPES.SUCCEEDED) {
-      return this.onPaymentSucceeded.execute(envelope.payload as PaymentSucceededPayload, options);
+    if (type === PAYMENT_EVENT_TYPES.SUCCEEDED) {
+      return this.onPaymentSucceeded.execute(payload as PaymentSucceededPayload, options);
     }
 
-    return this.onPaymentFailed.execute(envelope.payload as PaymentFailedPayload, options);
+    return this.onPaymentFailed.execute(payload as PaymentFailedPayload, options);
   }
 
   private async ack(streamId: string): Promise<void> {
@@ -214,6 +234,41 @@ export class PaymentEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
     this.logger.warn({ streamId, reason, deadStream }, 'événement envoyé au dead-letter');
   }
+}
+
+/**
+ * Forme attendue des payloads du contrat. On ne vérifie que ce dont le traitement
+ * a besoin — `amountCents` est informatif ici, le prix d'un abonnement se lit dans
+ * le catalogue — mais les deux identifiants sont vérifiés : ils servent de clefs,
+ * et un UUID malformé ferait échouer la base, ce qui se confondrait avec une panne.
+ */
+const PAYLOADS_ATTENDUS: Record<string, z.ZodType> = {
+  [PAYMENT_EVENT_TYPES.SUCCEEDED]: z.object({
+    paymentId: z.string().min(1),
+    referenceId: z.uuid(),
+    userId: z.uuid(),
+  }),
+  [PAYMENT_EVENT_TYPES.FAILED]: z.object({
+    paymentId: z.string().min(1),
+    referenceId: z.uuid(),
+    userId: z.uuid(),
+    reason: z.string().min(1),
+  }),
+};
+
+function verifierPayload(
+  type: string,
+  payload: unknown,
+): { ok: true; data: unknown } | { ok: false; motif: string } {
+  const schema = PAYLOADS_ATTENDUS[type];
+  if (!schema) return { ok: false, motif: `type non pris en charge : ${type}` };
+
+  const parsed = schema.safeParse(payload);
+  if (parsed.success) return { ok: true, data: parsed.data };
+
+  const issue = parsed.error.issues[0];
+
+  return { ok: false, motif: `${issue?.path.join('.') ?? 'payload'} (${issue?.message ?? 'inconnu'})` };
 }
 
 function parseEnvelope(raw: string | undefined): Envelope | undefined {

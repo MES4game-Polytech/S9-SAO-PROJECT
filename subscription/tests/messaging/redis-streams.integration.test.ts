@@ -222,6 +222,47 @@ describeRedis('Redis Streams : publisher et consommateur (intégration)', () => 
     expect((await redis.client.xPending(STREAM, GROUP)).pending).toBe(0);
   });
 
+  it('n’empoisonne pas la file sur un identifiant qui n’est pas un UUID', async () => {
+    // `referenceId: ""` est ce que produit un `XADD` dont la variable shell était
+    // vide. La base répondrait une erreur de type, qui ressemblerait à une panne :
+    // sans acquittement, l'entrée repasserait éternellement.
+    await publishRaw('payment.succeeded', {
+      id: randomUUID(),
+      type: 'payment.succeeded',
+      occurredAt: new Date().toISOString(),
+      payload: { paymentId: 'pay-x', referenceId: '', userId: randomUUID(), amountCents: 499 },
+    });
+
+    await waitFor(async () => (await streamEntries(DEAD_STREAM)).length === 1);
+    await waitFor(async () => (await redis.client.xPending(STREAM, GROUP)).pending === 0);
+
+    const [dead] = await streamEntries(DEAD_STREAM);
+    expect(dead?.event).toContain('"referenceId":""');
+    expect((await streamEntries(STREAM)).filter((e) => e.type === 'subscription.activated')).toHaveLength(0);
+  });
+
+  it('écarte un événement dont le payeur n’est pas le propriétaire', async () => {
+    const subscription = Subscription.create({ userId: randomUUID(), plan: 'PREMIUM_MONTHLY' });
+    await subscriptions.create(subscription);
+
+    await publishRaw('payment.succeeded', {
+      id: randomUUID(),
+      type: 'payment.succeeded',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        paymentId: 'pay-dautre',
+        referenceId: subscription.id,
+        userId: randomUUID(),
+        amountCents: 499,
+      },
+    });
+
+    await waitFor(async () => (await redis.client.xPending(STREAM, GROUP)).pending === 0);
+
+    expect((await subscriptions.findById(subscription.id))?.status).toBe('PENDING');
+    expect((await streamEntries(STREAM)).some((e) => e.type === 'subscription.activated')).toBe(false);
+  });
+
   it('ignore un payment.succeeded qui ne désigne aucun abonnement connu', async () => {
     await publishRaw('payment.succeeded', {
       id: randomUUID(),
