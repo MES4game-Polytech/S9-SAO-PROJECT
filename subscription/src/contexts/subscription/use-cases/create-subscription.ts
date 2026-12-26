@@ -37,25 +37,37 @@ export class CreateSubscription {
 
     await this.subscriptions.create(subscription);
 
-    const outcome = await this.payments.pay({
-      referenceId: subscription.id,
-      userId: subscription.userId,
-      amountCents: subscription.priceCents,
-      currency: subscription.currency,
-    });
+    // Le contexte n'est pas optionnel en pratique : le contrat `payment`
+    // (payment.openapi.yaml, security: bearerAuth) identifie le payeur dans le
+    // JWT présenté et n'accepte aucun userId dans le corps. Sans relais, chaque
+    // appel synchrone reçoit un 401.
+    const outcome = await this.payments.pay(
+      {
+        referenceId: subscription.id,
+        userId: subscription.userId,
+        amountCents: subscription.priceCents,
+        currency: subscription.currency,
+      },
+      { authorization: command.authorization, requestId: command.requestId },
+    );
 
     if (outcome.status === 'FAILED') {
       subscription.fail(outcome.reason, now);
-      await this.subscriptions.save(subscription, 'PENDING');
-      return subscription;
+    } else {
+      subscription.activate(outcome.paymentId, now);
     }
 
-    subscription.activate(outcome.paymentId, now);
-
-    // Toujours vrai juste après un create (id inconnu de quiconque), mais on
-    // ne publie un fait que si la transition a réellement été enregistrée.
+    // Le CAS peut être perdu : entre l'appel HTTP à payment et ici, un
+    // `payment.*` déjà consommé a pu faire la transition. La ligne en base a
+    // donc raison contre notre mémoire, et la réponse doit décrire la base —
+    // sinon le POST annoncerait FAILED pendant que le GET annonce ACTIVE.
     const applied = await this.subscriptions.save(subscription, 'PENDING');
-    if (applied) {
+    if (!applied) {
+      const persisted = await this.subscriptions.findById(subscription.id);
+      if (persisted) return persisted;
+    }
+
+    if (outcome.status !== 'FAILED') {
       await this.events.publish(
         subscriptionActivatedEvent(subscription, { requestId: command.requestId, now }),
       );

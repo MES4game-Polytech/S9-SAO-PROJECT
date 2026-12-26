@@ -18,7 +18,7 @@ x-subscription-env: &subscription-env
   EVENTS_STREAM: polybird:events
   # Le service `payment` du groupe quand il tourne dans le même réseau ; une URL
   # dans .env permet de brancher un bouchon ou le `payment` d'un autre dépôt.
-  PAYMENT_URL: ${PAYMENT_URL:-http://payment:3000}
+  PAYMENT_URL: ${PAYMENT_URL:-http://payment:3000/api/v1}
   PAYMENT_TIMEOUT_MS: 2000
   PAYMENT_RETRIES: 2
   CORS_ORIGINS: http://localhost:5173

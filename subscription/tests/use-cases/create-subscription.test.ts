@@ -70,6 +70,26 @@ describe('CreateSubscription', () => {
     expect(stored?.status).toBe('ACTIVE');
   });
 
+  it('relaye le jeton de l’appelant et le requestId au service payment', async () => {
+    // Le contrat n'accepte pas de userId dans le corps : payment lit le payeur
+    // dans le JWT. Un oubli de relais ici part en 401 systématique une fois
+    // branché au vrai service, et aucun test d'adaptateur ne le voit — le faux
+    // serveur de ces tests n'authentifie personne.
+    const { payments, createSubscription } = setup({ status: 'SUCCEEDED', paymentId: 'pay-1' });
+
+    await createSubscription.execute({
+      userId: USER_ID,
+      plan: 'PREMIUM_MONTHLY',
+      now: NOW,
+      requestId: 'req-42',
+      authorization: 'Bearer jwt-de-lappelant',
+    });
+
+    expect(payments.contexts).toEqual([
+      { authorization: 'Bearer jwt-de-lappelant', requestId: 'req-42' },
+    ]);
+  });
+
   it('marque FAILED sans publier quand le paiement échoue', async () => {
     const { subscriptions, events, createSubscription } = setup({
       status: 'FAILED',

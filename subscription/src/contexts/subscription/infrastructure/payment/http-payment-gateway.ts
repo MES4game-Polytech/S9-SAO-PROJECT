@@ -77,7 +77,11 @@ export class HttpPaymentGateway implements PaymentGateway {
     request: PaymentRequest,
     context: PaymentCallContext,
   ): Promise<PaymentOutcome> {
-    const response = await fetch(`${config.PAYMENT_URL}/api/v1/payments`, {
+    // `PAYMENT_URL` est la BASE de l'API payment, `/api/v1` compris : c'est la
+    // convention du contrat (`payment.openapi.yaml`, servers: …/api/v1 ;
+    // `check-payment.sh http://localhost:8080/api/v1`). Ajouter le préfixe ici
+    // doublederait le chemin dès que quelqu'un renseigne la valeur du contrat.
+    const response = await fetch(`${config.PAYMENT_URL}/payments`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

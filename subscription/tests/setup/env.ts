@@ -23,7 +23,7 @@ process.env.EVENTS_STREAM ??= 'polybird:tests:events';
 
 // Port fixe : config.ts est figé à l'import, un port éphémère ne pourrait pas
 // lui être annoncé après coup.
-process.env.PAYMENT_URL ??= 'http://127.0.0.1:39111';
+process.env.PAYMENT_URL ??= 'http://127.0.0.1:39111/api/v1';
 // Timeout court : attendre le délai de production (2 s × 3 essais) ne prouverait
 // rien de plus, cela ralentirait seulement la suite.
 process.env.PAYMENT_TIMEOUT_MS ??= '150';

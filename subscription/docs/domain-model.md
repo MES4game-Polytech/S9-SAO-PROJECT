@@ -249,7 +249,7 @@ manuelle. En v1, l'invariant est vérifié dans le cas d'usage de création.
 2. Le guard extrait `sub` et `role`.
 3. Le cas d'usage vérifie qu'il n'existe pas déjà un `PENDING`/`ACTIVE`, calcule le prix et la durée,
    insère un `PENDING`.
-4. Appel `POST {PAYMENT_URL}/api/v1/payments` avec
+4. Appel `POST {PAYMENT_URL}/payments` avec
    `{ referenceId: subscription.id, amountCents, currency: "EUR" }`, le token utilisateur et
    `x-request-id`, avec timeout et retry.
 5. Selon la réponse :
