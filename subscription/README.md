@@ -6,6 +6,8 @@ PostgreSQL, appelle `payment` en synchrone pour débiter, et publie les changeme
 droits sur Redis Streams pour que `post` et `event` appliquent les leurs.
 
 - Documentation en ligne : `/docs` (à travers le gateway, `/docs/subscription/`)
+- **[Essayer le service à la main](docs/essai-manuel.md)** — démarrer, appeler les routes,
+  voir ce que ça change en base et dans les streams Redis, sans le service `payment`
 - Modèle métier, états et justifications : [docs/domain-model.md](docs/domain-model.md)
 - Choix d'architecture tracés : [docs/decisions/](docs/decisions/)
 
@@ -20,7 +22,7 @@ gestionnaires `payment.succeeded` / `payment.failed`.
 timeout et retries, publisher et consommateur Redis Streams, guard JWT, validation
 Zod, erreurs `problem+json`, logs corrélés, `/health`, `/ready`, `/docs`.
 
-**Tests** : 100 au total, dont 95 dans `npm test`. Unitaires (domaine, cas d'usage,
+**Tests** : 107 au total, dont 102 dans `npm test`. Unitaires (domaine, cas d'usage,
 adaptateurs sur faux supports), e2e HTTP (garde, validation, propriété, formats), et deux
 suites d'intégration qui tapent une vraie base et un vrai Redis — sautées, pas rouges,
 quand le service manque. Le scénario de bout en bout tourne dans son propre processus,
@@ -55,16 +57,51 @@ npm run test:db   # repository Prisma contre PostgreSQL
 npm run test:e2e  # scénario complet sur la vraie application
 ```
 
-`test:db` et `test:e2e` demandent les deux services et les migrations appliquées :
+`test:db` et `test:e2e` demandent la base et le bus, donc le compose démarré : il
+publie PostgreSQL sur `5433` et Redis sur `6379`, et c'est ce que ces commandes leur
+annoncent.
 
 ```bash
-docker run -d --name sub-db -e POSTGRES_USER=polybird -e POSTGRES_PASSWORD=polybird \
-  -e POSTGRES_DB=subscriptions -p 5433:5432 postgres:17-alpine
-docker run -d -p 6379:6379 redis:7-alpine
-DATABASE_URL=postgresql://polybird:polybird@localhost:5433/subscriptions npx prisma migrate deploy
-DATABASE_URL=postgresql://polybird:polybird@localhost:5433/subscriptions npm run test:db
-DATABASE_URL=postgresql://polybird:polybird@localhost:5433/subscriptions npm run test:e2e
+export TEST_DATABASE_URL=postgresql://polybird:polybird@localhost:5433/subscriptions_test
+DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy  # une seule fois
+DATABASE_URL=$TEST_DATABASE_URL npm run test:db
+DATABASE_URL=$TEST_DATABASE_URL npm run test:e2e
 ```
+
+Les deux visent `subscriptions_test`, créée par `scripts/db/01-test-database.sh` au
+premier démarrage de la base et jamais pointée par le service. Deux raisons : la suite de
+persistance **vide la table** avant et après ses cas, et le scénario de bout en bout
+laisse des lignes avec des identifiants aléatoires. Sans quoi ton regard dans pgAdmin et
+ce que font les tests se marchent dessus.
+
+Si `TEST_DATABASE_URL` est absent, `test:db` se déclare sautée au lieu de rougir :
+verte sans PostgreSQL ne veut pas dire vérifiée. `test:e2e` est plus bavard — sans base
+joignable, il échoue, parce que construire l'application réelle fait partie de ce qu'il
+prouve.
+
+## Consulter l'état
+
+Deux interfaces, démarrées à la demande par un profil dédié — jamais avec un `up` simple :
+
+```bash
+docker compose --profile outils up -d
+```
+
+| Interface | Adresse | Connexion |
+| --- | --- | --- |
+| pgAdmin | http://localhost:5050 | pgadmin@polybird.dev / polybird, puis hôte `subscription-db`, port 5432, base `subscriptions`, utilisateur `polybird` |
+| Redis Insight | http://localhost:5540 | hôte `redis`, port 6379, sans mot de passe |
+| Prisma Studio | http://localhost:5555 | `npm run db:studio`, qui lit `DATABASE_URL` du `.env` |
+
+Redis Insight montre le stream entrée par entrée, ses groupes de consommateurs et leur
+décalage — ce que `XRANGE` ne donne pas d'un coup d'œil. Pour la consommation réelle,
+`XINFO GROUPS polybird:events` et `XPENDING polybird:events subscription` restent plus
+lisibles que n'importe quelle interface : c'est là que se voit un message non acquitté.
+
+Les deux conteneurs rejoignent la base et le bus par leur nom de service, dans le réseau
+du compose ; les `ports:` publiés sur `subscription-db` et `redis` ne sont là que pour les
+interfaces installées sur le poste et pour les suites de tests, et n'ont pas à être repris
+dans le compose de la plateforme.
 
 ## API
 
@@ -171,7 +208,7 @@ x-subscription-env: &subscription-env
   JWT_ISSUER: polybird-auth
   REDIS_URL: redis://redis:6379
   EVENTS_STREAM: polybird:events
-  PAYMENT_URL: http://payment:3000
+  PAYMENT_URL: http://payment:3000/api/v1
 ```
 
 Le gateway doit router `/api/v1/subscriptions` vers `subscription:3000` et exposer
@@ -187,7 +224,7 @@ Le gateway doit router `/api/v1/subscriptions` vers `subscription:3000` et expos
 | `JWT_ISSUER` | `polybird-auth` | émetteur attendu |
 | `REDIS_URL` | `redis://localhost:6379` | bus d'événements |
 | `EVENTS_STREAM` | `polybird:events` | stream partagé de la plateforme |
-| `PAYMENT_URL` | — | base d'URL du service sous contrat |
+| `PAYMENT_URL` | — | base d'URL du service sous contrat, `/api/v1` compris (convention du contrat) |
 | `PAYMENT_TIMEOUT_MS` | `2000` | délai par tentative |
 | `PAYMENT_RETRIES` | `2` | retries après le premier essai |
 | `CORS_ORIGINS` | `http://localhost:5173` | origines autorisées, liste séparée par des virgules |

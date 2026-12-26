@@ -20,11 +20,16 @@ info:
     création ne contient jamais de montant.
 
     Voir `docs/domain-model.md` pour le modèle complet et ses justifications.
+# L'ordre est celui du développement courant : le compose publie le service sur
+# 3005, donc c'est le premier choix du sélecteur de Swagger UI. Les deux autres
+# restent utiles depuis l'intérieur du réseau Docker et à travers le gateway.
 servers:
-  - url: http://localhost:8080/api/v1
-    description: Via le gateway
+  - url: http://localhost:3005/api/v1
+    description: Service en local (port publié par compose.yml)
   - url: http://localhost:3000/api/v1
-    description: Service direct (port de conteneur)
+    description: Service en conteneur (port interne, depuis le réseau Docker)
+  - url: http://localhost:8080/api/v1
+    description: À travers le gateway
 tags:
   - name: subscriptions
     description: Abonnements premium
@@ -48,6 +53,7 @@ paths:
           `payment.succeeded` / `payment.failed` tranchera plus tard.
       operationId: createSubscription
       security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RequestId' }]
       requestBody:
         required: true
         content:
@@ -94,6 +100,7 @@ paths:
           in: query
           description: Filtre réservé au rôle admin ; ignoré pour un utilisateur normal.
           schema: { type: string, format: uuid }
+        - { $ref: '#/components/parameters/RequestId' }
       responses:
         '200':
           description: Page de résultats
@@ -104,7 +111,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /subscriptions/{id}:
-    parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
+    parameters:
+      - { $ref: '#/components/parameters/SubscriptionId' }
+      - { $ref: '#/components/parameters/RequestId' }
     get:
       tags: [subscriptions]
       summary: Détail d'un abonnement
@@ -123,7 +132,9 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
 
   /subscriptions/{id}/cancel:
-    parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
+    parameters:
+      - { $ref: '#/components/parameters/SubscriptionId' }
+      - { $ref: '#/components/parameters/RequestId' }
     post:
       tags: [subscriptions]
       summary: Résilier un abonnement actif
@@ -146,7 +157,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
 
   /health:
-    servers: [{ url: http://localhost:3000 }]
+    servers: [{ url: http://localhost:3005 }]
     get:
       tags: [exploitation]
       summary: Liveness
@@ -164,7 +175,7 @@ paths:
                   service: { type: string }
 
   /ready:
-    servers: [{ url: http://localhost:3000 }]
+    servers: [{ url: http://localhost:3005 }]
     get:
       tags: [exploitation]
       summary: Readiness
@@ -183,7 +194,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReadinessReport' }
 
   /docs:
-    servers: [{ url: http://localhost:3000 }]
+    servers: [{ url: http://localhost:3005 }]
     get:
       tags: [exploitation]
       summary: Cette documentation, servie par le service
@@ -208,6 +219,17 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+
+    RequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: |
+        Identifiant de corrélation. Absent, le service en génère un ; présent, il est
+        repris tel quel dans l'en-tête de la réponse, dans le champ `requestId` du corps
+        `problem+json`, dans les journaux, et dans les événements publiés par cet appel.
+        Valeur libre : mets-en une reconnaissable, elle se retrouvera dans Redis.
+      schema: { type: string, example: swagger-1 }
 
   schemas:
     SubscriptionPlan:
