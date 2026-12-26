@@ -32,8 +32,17 @@ services:
       POSTGRES_USER: polybird
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: subscriptions
+    # Publication réservée au développement : les suites d'intégration tournent
+    # depuis l'hôte (`npm run test:db`), et pgAdmin ou Prisma Studio se branchent
+    # sur localhost:5433. Le compose de la plateforme n'a pas à exposer la base :
+    # seuls les conteneurs du réseau y ont accès.
+    ports:
+      - "5433:5432"
     volumes:
       - subscription-data:/var/lib/postgresql/data
+      # Prépare la base des suites d'intégration au premier démarrage : ces suites
+      # vident la table, elles ne doivent pas le faire sur celle que tu observes.
+      - ./scripts/db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U polybird -d subscriptions"]
       interval: 5s
@@ -70,6 +79,10 @@ services:
   # services, un stream et un consumer group par service.
   redis:
     image: redis:7-alpine
+    # Même raison que pour la base : les tests Redis et les interfaces se branchent
+    # sur l'hôte. localhost:6379, sans mot de passe, en réseau privé uniquement.
+    ports:
+      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -78,6 +91,52 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---------- interfaces de consultation, à la demande ----------
+  # Ne démarrent pas avec `up` : le profil est explicite.
+  #
+  #   docker compose --profile outils up -d
+  #   pgAdmin        http://localhost:5050   (pgadmin@polybird.dev / polybird)
+  #   Redis Insight  http://localhost:5540
+  #
+  # Enregistre dans pgAdmin : host `subscription-db`, port 5432, base
+  # `subscriptions`, utilisateur `polybird`, mot de passe celui du `.env`.
+  # Dans Redis Insight : host `redis`, port 6379, sans mot de passe.
+  #
+  # Les deux joignent la base et le bus par leurs noms de service, depuis le
+  # réseau du compose ; rien n'est exposé deux fois.
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    profiles: ["outils"]
+    environment:
+      # Un domaine réservé (`.local`, `.test`) est rejeté par la validation d'email
+      # de pgAdmin 4 : l'adresse doit ressembler à une adresse réelle.
+      PGADMIN_DEFAULT_EMAIL: pgadmin@polybird.dev
+      PGADMIN_DEFAULT_PASSWORD: polybird
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      subscription-db:
+        condition: service_healthy
+
+  redis-insight:
+    image: redis/redisinsight:latest
+    profiles: ["outils"]
+    # L'interface écoute sur 5540 DANS le conteneur (pas 80, contrairement à
+    # pgAdmin) : c'est ce que publie l'image.
+    ports:
+      - "5540:5540"
+    volumes:
+      - redis-insight-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
 volumes:
   subscription-data:
   redis-data:
+  pgadmin-data:
+  redis-insight-data:
