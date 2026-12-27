@@ -30,7 +30,8 @@ export interface RegistrationRepository {
     create(registration: Registration): Promise<void>;
 
     findById(id: string): Promise<Registration | null>;
-    
+    findByUserAndEvent(userId: string, eventId: string): Promise<Registration | null>;
+
     findPage(query: RegistrationQuery): Promise<Page<Registration>>;
 
     deleteById(id: string): Promise<boolean>;
