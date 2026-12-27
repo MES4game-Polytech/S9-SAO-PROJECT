@@ -71,14 +71,3 @@ export class EventAlreadyEnded extends DomainError {
         )
     }
 }
-
-export class EventServiceUnavailable extends DomainError {
-    constructor(){
-        super(
-            'The Event service is unavailable',
-            503,
-            'UPSTREAM_UNAVAILABLE',
-            'Event Service Unavailable'
-        )
-    }
-}
