@@ -70,4 +70,9 @@ export class Registration {
     canBeCancelled(now: Date): boolean {
         return !this.isPast(now);
     }
+
+    /** Copie défensive : l'extérieur ne peut pas muter l'état interne. */
+    toProps(): Readonly<RegistrationProps> {
+        return { ...this.props, createdAt: new Date(this.props.createdAt), endsAt: new Date(this.props.endsAt) };
+    }
 }
