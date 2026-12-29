@@ -1,0 +1,129 @@
+# Développement local du seul service `payment`.
+#
+#   cd payment && cp .env.example .env && docker compose up -d --build
+#   curl localhost:3006/ready
+#
+# Le `compose.yml` de la racine du dépôt reste celui du groupe : il assemble tous
+# les services. Celui-ci permet de faire tourner `payment` seul — ce que le
+# contrat exige d'un service interchangeable : une image autonome, construite
+# depuis le dossier du service.
+#
+# Le service Redis s'appelle littéralement `redis` : le script de conformité du
+# cours (`check-payment.sh`) fait `docker compose exec -T redis redis-cli` dans
+# le dossier qu'on lui indique. Un autre nom, et la partie « événements » du
+# contrôle ne peut pas être exécutée.
+name: polybird-payment
+
+x-payment-env: &payment-env
+  DATABASE_URL: postgresql://polybird:${POSTGRES_PASSWORD:?définir dans .env}@payment-db:5432/payments
+  # Le MÊME secret que l'hôte : ce sont ses jetons d'`auth` qui arrivent ici.
+  JWT_SECRET: ${JWT_SECRET:?définir dans .env}
+  JWT_ISSUER: polybird-auth
+  REDIS_URL: redis://redis:6379
+  EVENTS_STREAM: ${EVENTS_STREAM:-polybird:events}
+  CORS_ORIGINS: http://localhost:5173
+  LOG_LEVEL: info
+
+services:
+  # ---------- base du service ----------
+  payment-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: polybird
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: payments
+    ports:
+      - "5434:5432"
+    volumes:
+      - payment-data:/var/lib/postgresql/data
+      # La base des suites d'intégration, qui vident la table : jamais celle-ci
+      # sous les yeux pendant qu'on observe le scénario à la main.
+      - ./scripts/db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U polybird -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # Job éphémère : applique les migrations puis s'arrête.
+  payment-migrate:
+    build:
+      context: .
+      target: build
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment: *payment-env
+    depends_on:
+      payment-db:
+        condition: service_healthy
+
+  payment:
+    build: .
+    image: polybird/payment:1.0
+    ports:
+      # 3006 sur l'hôte : 3005 est pris par `subscription` sur nos postes, et
+      # 6379/5433 par ses dépendances. En interne, le service écoute sur 3000,
+      # la valeur que fixe l'annexe B.1.
+      - "3006:3000"
+    environment: *payment-env
+    depends_on:
+      payment-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  # Bus d'événements. Publié sur 6380 : le Redis de la pile `subscription` occupe
+  # déjà 6379 sur l'hôte. Pour un scénario croisé, voir docs/essai-manuel.md —
+  # les deux services doivent alors lire le MÊME Redis et le MÊME EVENTS_STREAM.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- interfaces de consultation, à la demande ----------
+  #   docker compose --profile outils up -d
+  #   pgAdmin        http://localhost:5051   (pgadmin@polybird.dev / polybird)
+  #   Redis Insight  http://localhost:5541
+  #
+  # Ports décalés d'une unité par rapport à ceux de `subscription`, pour que les
+  # deux piles puissent tourner en même temps sur le même poste.
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    profiles: ["outils"]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: pgadmin@polybird.dev
+      PGADMIN_DEFAULT_PASSWORD: polybird
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "5051:80"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      payment-db:
+        condition: service_healthy
+
+  redis-insight:
+    image: redis/redisinsight:latest
+    profiles: ["outils"]
+    ports:
+      - "5541:5540"
+    volumes:
+      - redis-insight-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  payment-data:
+  redis-data:
+  pgadmin-data:
+  redis-insight-data:

@@ -1,0 +1,28 @@
+# Remplace `payment` par le service d'un autre groupe, sans rien changer d'autre.
+#
+#   # avec la compose de ce dossier, telle quelle :
+#   docker compose -f compose.yml -f compose.swap.yml up -d --build
+#
+#   # avec la compose de la plateforme, à la racine du dépôt (exigence de la grille) :
+#   docker compose -f compose.yml -f payment/compose.swap.yml up -d --build
+#
+# Pour brancher le dépôt d'un groupe partenaire, deux lignes suffisent : soit un
+# `build.context` pointé sur le code cloné, soit une `image` publiée.
+#
+#   git clone https://github.com/<groupe>-<service>.git vendor/<groupe>-payment
+#
+# Rien ici ne dépend de notre domaine : pas de variable particulières, pas de
+# volume partagé, pas de nom de service inventé. C'est le sens de l'exercice — le
+# scénario de l'hôte doit passer avec le service d'à côté sans autre
+# modification que ce fichier. Si une variable de notre `.env` était nécessaire
+# au service partenaire, ce serait une faute de notre côté, à corriger chez nous.
+services:
+  payment:
+    # À l'hôte de décommenter la ligne qui l'intéresse :
+    # build:
+    #   context: ./vendor/<groupe>-payment
+    # image: ghcr.io/<groupe>/payment:latest
+    image: polybird/payment:1.0
+    # Le nom du service reste `payment` : c'est par lui que l'hôte nous joint
+    # (`PAYMENT_URL=http://payment:3000/api/v1` dans le réseau Docker). Changer
+    # ce nom imposerait de retoucher la compose de l'hôte, donc casse le contrat.
