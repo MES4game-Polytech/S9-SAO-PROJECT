@@ -1,0 +1,42 @@
+// Prisma 7 : l'URL de connexion est dans prisma.config.ts, pas ici.
+generator client {
+  provider = "prisma-client"
+  output   = "../../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+}
+
+/// Un paiement est un FAIT, pas un cycle de vie : aucune colonne `updated_at`,
+/// aucune transition. Ce service ne sait pas annuler un paiement — la demande de
+/// remboursement n'est pas dans le contrat, et un service sous contrat ne
+/// devine pas ce que l'hôte voudra faire demain.
+///
+/// `user_id` et `reference_id` sont des TEXT, pas des UUID : le contrat dit
+/// `referenceId` opaque et laisse `userId` sans format. Les choisir UUID ferait
+/// porter notre convenance au service d'authentification d'un autre groupe, et
+/// un `sub` non-UUID tournerait 500 au lieu d'être enregistré.
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  referenceId   String        @map("reference_id") @db.VarChar(512)
+  userId        String        @map("user_id") @db.VarChar(512)
+  amountCents   Int           @map("amount_cents")
+  currency      String        @default("EUR") @db.Char(3)
+  status        PaymentStatus
+  failureReason String?       @map("failure_reason")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// Matérialise l'idempotence du contrat : un couple (referenceId, userId) au
+  /// plus une fois. C'est la base qui tranche la course entre deux POST
+  /// simultains, pas un SELECT fait avant l'INSERT.
+  @@unique([userId, referenceId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([referenceId])
+  @@map("payments")
+}
