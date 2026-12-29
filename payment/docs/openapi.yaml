@@ -1,0 +1,211 @@
+openapi: 3.1.0
+info:
+  title: PolyBird — Payment API
+  version: 1.0.0
+  description: |
+    Paiement simulé, **service sous contrat** (PROJET.md annexe B.2). Ce fichier
+    reprend le contrat inter-groupes [`payment.openapi.yaml`](../../Cours-TP/Exercises/contract/payment.openapi.yaml)
+    et n'y ajoute que ce qui ne change rien pour l'hôte : l'URL du service en
+    local, le champ `requestId` dans les erreurs, et la sonde `/ready`.
+
+    Résultat déterministe : succès par défaut, échec si `simulate: "fail"`.
+    Publie `payment.succeeded` / `payment.failed` sur le stream `EVENTS_STREAM`
+    (voir `docs/evenements.md`).
+
+    Interopérabilité : un autre groupe peut remplacer ce service par le sien,
+    ces routes et ces événements sont l'accord. Les champs non listés ici ne sont
+    pas une dépendance à prendre.
+servers:
+  - url: http://localhost:3006/api/v1
+    description: Service en local (port publié par la compose de développement)
+  - url: http://localhost:3000/api/v1
+    description: Conteneur (port interne, réseau Docker — la valeur du contrat)
+  - url: http://localhost:8080/api/v1
+    description: À travers le gateway de l'hôte
+tags:
+  - name: Paiements
+  - name: Sonde
+security:
+  - bearerAuth: []
+paths:
+  /payments:
+    post:
+      tags: [Paiements]
+      summary: Paie une référence de l'hôte
+      description: |
+        Idempotent sur `(referenceId, userId)` : rejouer le même POST renvoie `200`
+        avec le paiement existant, **sans second événement**.
+
+        Le payeur est celui du jeton (`sub`). Le corps n'a pas de champ `userId` :
+        un hôte qui en enverrait un reçoit un `400`, parce que le silence sur un
+        champ de sécurité est pire qu'un refus.
+      operationId: createPayment
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentInput' }
+      responses:
+        '201':
+          description: Paiement créé.
+          headers:
+            Location:
+              schema: { type: string }
+              description: Emplacement du paiement créé.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Payment' } }
+        '200':
+          description: Paiement déjà existant pour ce couple (referenceId, userId).
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Payment' } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    get:
+      tags: [Paiements]
+      summary: Liste paginée des paiements de l'utilisateur (tous pour un admin)
+      description: |
+        `userId` n'est pas un filtre pour un utilisateur simple : il voit les
+        siens, quoi qu'il demande. Un admin peut le préciser.
+      operationId: listPayments
+      parameters:
+        - { name: referenceId, in: query, schema: { type: string, maxLength: 512 } }
+        - name: userId
+          in: query
+          description: Ignoré pour un utilisateur non-admin.
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Page de paiements.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentPage' } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /payments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Paiements]
+      summary: Détail d'un paiement (propriétaire ou admin)
+      operationId: getPayment
+      responses:
+        '200':
+          description: Le paiement.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Payment' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Le paiement est à quelqu'un d'autre.
+          content:
+            application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /health:
+    servers: [{ url: http://localhost:3006 }, { url: http://localhost:3000 }]
+    get:
+      tags: [Sonde]
+      summary: Liveness — le processus répond
+      security: []
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, const: ok }, service: { type: string } }
+  /ready:
+    servers: [{ url: http://localhost:3006 }, { url: http://localhost:3000 }]
+    get:
+      tags: [Sonde]
+      summary: Readiness — base et bus joignables
+      description: Un `503` ici est un signal d'attente, pas une erreur à rejouer.
+      security: []
+      responses:
+        '200': { description: Le service peut servir une requête métier. }
+        '503': { description: Une dépendance ne répond pas. }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 signé avec le `JWT_SECRET` de l'hôte ; claims `sub` (identifiant
+        utilisateur) et `role` (`user` | `admin`). Ce service n'émet jamais de
+        jeton, il ne fait que vérifier ceux qu'on lui présente.
+  parameters:
+    RequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: |
+        Identifiant de corrélation. Absent, le service en crée un. Il revient
+        dans l'en-tête de la réponse, dans le champ `requestId` des erreurs
+        `problem+json`, dans les journaux — et dans l'événement publié, ce qui est
+        la seule façon de relier un `payment.succeeded` à la requête qui l'a causé.
+      schema: { type: string, example: swagger-1 }
+  responses:
+    Problem:
+      description: Erreur au format `application/problem+json` (RFC 9457).
+      content:
+        application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } }
+    Unauthorized:
+      description: Jeton absent, mal formé, expiré ou signé d'un autre secret.
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+  schemas:
+    PaymentInput:
+      type: object
+      required: [referenceId, amountCents]
+      additionalProperties: false
+      properties:
+        referenceId:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Identifiant de l'objet central de l'hôte. **Opaque** ici, recopié tel quel.
+          example: ref-1735123456
+        amountCents: { type: integer, minimum: 0, description: Montant en centimes, entier. }
+        currency: { type: string, length: 3, default: EUR, description: Devise ISO, normalisée en majuscules. }
+        simulate:
+          type: string
+          enum: [succeed, fail]
+          description: Force le résultat. Rien d'autre que `fail` ne fait échouer un paiement.
+    Payment:
+      type: object
+      required: [id, referenceId, userId, amountCents, currency, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        referenceId: { type: string }
+        userId:
+          type: string
+          description: "Le `sub` du jeton qui a payé. Pas d'hypothèse de format : le contrat n'en pose aucune."
+        amountCents: { type: integer }
+        currency: { type: string }
+        status: { type: string, enum: [SUCCEEDED, FAILED] }
+        createdAt: { type: string, format: date-time }
+    PaymentPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+    Problem:
+      type: object
+      description: RFC 9457, avec l'identifiant de corrélation en plus du contrat.
+      properties:
+        type: { type: string, example: https://polybird/errors/payment-not-found }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
