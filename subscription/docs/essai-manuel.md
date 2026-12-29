@@ -7,6 +7,12 @@ commande, ce qu'on doit observer, et pourquoi cette observation veut quelque cho
 Il est écrit pour un terminal **bash** (Git Bash sous Windows), depuis la racine du dépôt.
 Il ne suppose pas le service `payment` : ce qu'un paiement ferait, tu le fabriques toi-même.
 
+Quand `payment` existe à côté de toi — il est dans ce dépôt — le scénario réel des
+**deux services lancés ensemble**, avec les deux bases et le bus partagé à
+observer, est détaillé dans
+[payment/docs/essai-croise.md](../../payment/docs/essai-croise.md). Ce guide-ci
+reste le bon pour comprendre le service tout seul, sans dépendre d'un voisin.
+
 ---
 
 ## 1. Ce que tu manipules

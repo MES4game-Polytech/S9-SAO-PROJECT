@@ -14,8 +14,12 @@ x-subscription-env: &subscription-env
   # Même secret que `auth` : c'est ce qui rend ses tokens acceptés ici (annexe B.1).
   JWT_SECRET: ${JWT_SECRET:?définir dans .env}
   JWT_ISSUER: polybird-auth
-  REDIS_URL: redis://redis:6379
-  EVENTS_STREAM: polybird:events
+  # Les deux sont surchargeables : pour une démo croisée avec un `payment` lancé
+  # depuis son propre compose, les deux services doivent lire le MÊME bus et le
+  # MÊME stream — sans surcharge, chacun a son Redis et rien ne se croise, sans
+  # aucune erreur pour le signaler.
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+  EVENTS_STREAM: ${EVENTS_STREAM:-polybird:events}
   # Le service `payment` du groupe quand il tourne dans le même réseau ; une URL
   # dans .env permet de brancher un bouchon ou le `payment` d'un autre dépôt.
   PAYMENT_URL: ${PAYMENT_URL:-http://payment:3000/api/v1}
