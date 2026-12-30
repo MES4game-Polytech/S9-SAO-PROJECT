@@ -99,6 +99,7 @@ export class RegistrationController {
     }
 
     @Delete(':id')
+    @HttpCode(204)
     async delete(
         @CurrentUser() requester: AuthenticatedUser,
         @Param('id', new ZodValidationPipe(RegistrationIdSchema)) id: string, 

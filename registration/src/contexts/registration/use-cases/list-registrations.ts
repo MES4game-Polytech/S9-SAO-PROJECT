@@ -1,7 +1,7 @@
 import { AuthenticatedUser } from "../../../shared/authenticated-user.js";
 import { Page } from "../../../shared/page.js";
 import { Registration } from "../domain/registration.js";
-import { RegistrationRepository, RegistrationSort } from "../domain/registration.repository.js";
+import { RegistrationRepository, RegistrationSort, TimeframeFilter } from "../domain/registration.repository.js";
 
 export interface ListRegistrationsQuery {
     requester: AuthenticatedUser;
@@ -10,7 +10,7 @@ export interface ListRegistrationsQuery {
     sort?: RegistrationSort;
     eventFilter?: string;
     registeredFilter?: string; //admin only
-    timeframe?: 'upcoming'|'past';
+    timeframe?: TimeframeFilter;
 }
 
 export class ListRegistrations {

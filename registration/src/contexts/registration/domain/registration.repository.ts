@@ -1,9 +1,6 @@
 import { Registration } from "./registration.js";
 import { Page } from "../../../shared/page.js";
 
-/** Jeton d'injection du port */
-export const REGISTRATION_REPOSITORY = Symbol('REGISTRATION_REPOSITORY');
-
 /** Ordres acceptés par la liste, notation `champ` / `-champ` */
 export const REGISTRATION_SORTS = [
     'createdAt',

@@ -20,6 +20,7 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
                     id: props.id,
                     userId: props.userId,
                     eventId: props.eventId,
+                    createdAt: props.createdAt,
                     endsAt: props.endsAt,
                 },
             });
