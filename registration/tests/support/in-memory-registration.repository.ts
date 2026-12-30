@@ -50,6 +50,18 @@ export class InMemoryRegistrationRepository implements RegistrationRepository {
         }
     }
 
+    async updateEndsAtByEventId(eventId: string, endsAt: Date): Promise<number> {
+        let updated = 0;
+
+        for (const [id, row] of this.rows.entries()) {
+            if (row.eventId === eventId) {
+                this.rows.set(id, { ...row, endsAt });
+                updated += 1;
+            }
+        }
+        return updated;
+    }
+
     async deleteByEventId(eventId: string): Promise<number> {
         let deleted = 0;
 
