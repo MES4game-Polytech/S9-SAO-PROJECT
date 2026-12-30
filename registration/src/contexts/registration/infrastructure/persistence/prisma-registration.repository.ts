@@ -49,6 +49,14 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
         return count;
     }
 
+    async updateEndsAtByEventId(eventId: string, endsAt: Date): Promise<number> {
+        const { count } = await this.prisma.registration.updateMany({
+            where: { eventId }, 
+            data: { endsAt },
+        })
+        return count;
+    }
+
     async findById(id: string): Promise<Registration | null> {
         const row = await this.prisma.registration.findUnique({ where: {id} });
 

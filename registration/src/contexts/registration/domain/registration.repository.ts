@@ -37,6 +37,8 @@ export interface RegistrationRepository {
 
     findPage(query: RegistrationQuery): Promise<Page<Registration>>;
 
+    updateEndsAtByEventId(eventId: string, endsAt: Date): Promise<number>;
+
     deleteById(id: string): Promise<boolean>;
     deleteByEventId(eventId: string): Promise<number>;
 }
