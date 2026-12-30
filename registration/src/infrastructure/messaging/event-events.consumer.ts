@@ -128,10 +128,10 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
             return;
         }
 
-        const { referenceId, userId } = payload.data as { referenceId: string; userId: string };
+        const { eventId } = payload.data as { eventId: string };
 
-        if (!estUnIdentifiantPouvantNousAppartenir(referenceId) || !estUnIdentifiantPouvantNousAppartenir(userId)) {
-            this.logger.debug({ streamId: message.id, referenceId }, 'event.* ne nous concernant pas');
+        if (!estUnIdentifiantPouvantNousAppartenir(eventId)) {
+            this.logger.debug({ streamId: message.id, eventId }, 'event.* ne nous concernant pas');
             await this.ack(message.id);
             return;
         }
@@ -139,7 +139,7 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
         try {
             const result = await this.dispatch(envelope.type, payload.data);
 
-            const log = { streamId: message.id, enventType: envelope.type, eventId: envelope.id, result };
+            const log = { streamId: message.id, eventType: envelope.type, eventId: envelope.id, result };
 
             if (result === 0){
                 this.logger.log(log, 'événement traité : aucun changement effectué');
@@ -193,10 +193,10 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
 const PAYLOADS_ATTENDUS: Record<string, z.ZodType> = {
     [EVENT_EVENT_TYPES.DELETED]: z.object({
-        eventId: z.uuid(),
+        eventId: z.string().min(1),
     }),
     [EVENT_EVENT_TYPES.UPDATED]: z.object({
-        eventId: z.uuid(),
+        eventId: z.string().min(1),
         endsAt: z.iso.datetime({ offset: true }), //décalage horaire permis
     }),
 };

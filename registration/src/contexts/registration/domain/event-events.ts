@@ -11,5 +11,5 @@ export interface EventDeletedPayload {
 
 export interface EventUpdatedPayload {
     eventId: string;
-    endsAt: Date;
+    endsAt: string;
 }

@@ -41,7 +41,7 @@ export class HttpEventGateway implements EventGateway {
             }
         }
 
-        this.logger.error( { eventId, requestI: context.requestId, attempts }, 'service event injoignabele après retries',);
+        this.logger.error( { eventId, requestId: context.requestId, attempts }, 'service event injoignable après retries',);
 
         throw new EventServiceUnavailable(eventId);
     }
@@ -51,7 +51,7 @@ export class HttpEventGateway implements EventGateway {
         eventId: string,
         context: EventCallContext, 
     ): Promise<EventSummary | null> {
-        const response = await fetch(`${config.EVENT_URL}/events`, {
+        const response = await fetch(`${config.EVENT_URL}/events/${encodeURIComponent(eventId)}`, {
             method: 'GET',
             headers: {
                 ...(context.authorization ? { authorization: context.authorization } : {}),
