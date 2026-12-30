@@ -12,14 +12,20 @@ export const REGISTRATION_SORTS = [
     '-endsAt',
 ] as const;
 
+export const TIMEFRAME_FILTER = [
+    'upcoming',
+    'past',
+] as const;
+
 export type RegistrationSort = (typeof REGISTRATION_SORTS)[number];
+export type TimeframeFilter = (typeof TIMEFRAME_FILTER)[number];
 
 /** Filtres et pagination d'une liste d'inscriptions. */
 export interface RegistrationQuery {
     /** Absent = pas de filtre par propriétaire : réservé au rôle admin. */
     userId?: string;
     eventId?: string;
-    timeframe?: 'upcoming'|'past';
+    timeframe?: TimeframeFilter;
     page: number;
     pageSize: number;
     /** Défaut : `-createdAt` */
