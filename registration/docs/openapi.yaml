@@ -45,16 +45,21 @@ tags:
 
 paths:
   /registrations:
-    post: 
+    post:
       tags: [registrations]
       summary: S'inscrire à un événement
       description: |
-        Crée l'inscription, appelle `event` pour vérifier l'existence de l'événement.
-        Issues possibles : 
+        Vérifie d'abord l'absence d'inscription existante, appelle `event` en
+        synchrone (timeout + retry) pour confirmer l'existence de l'événement et
+        récupérer `endsAt`, puis crée l'inscription et publie `registration.created`.
+        Issues possibles :
 
-        - Inscription possible → 
-        - Inscription refusée → 
-        - `event` injoignable après retries → 
+        - inscription acceptée → `201` avec l'en-tête `Location` et la ressource créée ;
+        - corps invalide (ex. `eventId` absent, non-UUID ou champ supplémentaire) → `400` ;
+        - événement introuvable auprès de `event` → `404` ;
+        - déjà inscrit à cet événement ou événement déjà terminé → `409` ;
+        - `event` rejette la requête (statut HTTP non-404, non-5xx, non-200) → `502` ;
+        - `event` injoignable après retries → `503`.
       operationId: createRegistration
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/RequestId' }]
@@ -63,54 +68,56 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateRegistrationInput' }
-      responses: 
+      responses:
         '201':
           description: Inscription créée
-          headers: 
+          headers:
             Location:
               schema: { type: string }
               description: URL de la ressource créée
-          content: 
+          content:
             application/json:
               schema: { $ref: '#/components/schemas/Registration' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
 
     get:
       tags: [registrations]
       summary: Lister les inscriptions
-      description : |
+      description: |
         Un utilisateur ne voit que ses propres inscriptions.
         Un admin voit tout, ou seulement le propriétaire désigné par `userId`.
       operationId: listRegistrations
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
-        - { name: pageSize, in: query, shema: { type: integer, minimum: 1, maximum: 100, default: 20} }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 100000, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - name: sort
           in: query
-          description: Champ, ou `-champ` pour le sens décroissant
+          description: Champ, ou `-champ` pour le sens décroissant.
           schema:
             type: string
             enum: [createdAt, -createdAt, endsAt, -endsAt]
             default: -createdAt
         - name: userId
           in: query
-          description: Filtre réservé au rôle admin ; ignoré pour un utilisateur non admin.
+          description: Filtre réservé au rôle admin ; ignoré pour un utilisateur normal.
           schema: { type: string, format: uuid }
         - name: eventId
           in: query
+          description: Filtre les inscriptions d'un événement précis.
           schema: { type: string, format: uuid }
         - name: timeframe
           in: query
-          description: Filtre les événement passés (past) ou non terminés (uncoming).
+          description: Filtre les événements passés (`past`, `endsAt <= now`) ou à venir (`upcoming`, `endsAt > now`).
           schema:
             type: string
-            enum: [past, uncoming]
-        - { $ref: '#/components/RequestId' }
+            enum: [past, upcoming]
+        - { $ref: '#/components/parameters/RequestId' }
       responses:
         '200':
           description: Page de résultats
@@ -120,15 +127,15 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
-  /registrations/{id}: 
+  /registrations/{id}:
     parameters:
       - { $ref: '#/components/parameters/RegistrationId' }
       - { $ref: '#/components/parameters/RequestId' }
-    get : 
+    get:
       tags: [registrations]
       summary: Détail d'une inscription
-      description: Propriétaire ou admin
-      operationId: getRegistrations
+      description: Propriétaire ou admin uniquement (`403` sinon).
+      operationId: getRegistration
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -142,20 +149,26 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
     delete:
       tags: [registrations]
-      summary: Annulation d'une inscription
-      description: Propriétaire ou admin
-      operationId: deletaRegistration
+      summary: Se désinscrire d'un événement
+      description: |
+        Propriétaire ou admin uniquement (`403` sinon). Supprime physiquement la
+        ligne si l'événement n'est pas encore terminé (`endsAt > now`), ce qui
+        permet une éventuelle réinscription, et publie `registration.deleted`.
+        Si l'événement est déjà terminé (`endsAt <= now`), renvoie `409`.
+      operationId: deleteRegistration
       security: [{ bearerAuth: [] }]
       responses:
-        '204': {}
+        '204':
+          description: Désinscription effectuée (aucun contenu)
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
-  
+        '409': { $ref: '#/components/responses/Problem' }
+
   /health:
     servers: [{ url: http://localhost:3004 }]
-    get: 
+    get:
       tags: [exploitation]
       summary: Liveness
       description: Le processus répond. Publique, sonde Docker.
@@ -170,9 +183,9 @@ paths:
                 properties:
                   status: { type: string, const: ok }
                   service: { type: string }
-  
+
   /ready:
-    servers: [{ url: http://localhost/3004 }]
+    servers: [{ url: http://localhost:3004 }]
     get:
       tags: [exploitation]
       summary: Readiness
@@ -199,18 +212,16 @@ paths:
       responses:
         '200': { description: Swagger UI }
 
-  components:
-    securitySchemes:
-      bearerAuth:
-        type: http
-        scheme: bearer
-        bearerFormat: JWT
-        description: |
-          HS256 signé avec le `JWT_SECRET` partagé de la plateforme. 
-          Claims lues :
-          `sub` (identifiant utilisateur, obligatoire) et `role` (`user` par défaut,
-          `admin`). 
-          Émis par `auth` ; le `userId` n'est jamais pris dans le corps.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 signé avec le `JWT_SECRET` partagé de la plateforme. Claims lues :
+        `sub` (identifiant utilisateur, obligatoire) et `role` (`user` par défaut,
+        `admin`). Émis par `auth` ; le `userId` n'est jamais pris dans le corps.
 
   parameters:
     RegistrationId:
@@ -224,32 +235,32 @@ paths:
       in: header
       required: false
       description: |
-        Identifiant de corrélation. 
-        Absent, le service en génère un ; 
-        présent, il est repris tel quel dans l'en-tête de la réponse, dans le champ `requestId` du corps
+        Identifiant de corrélation. Absent, le service en génère un ; présent, il est
+        repris tel quel dans l'en-tête de la réponse, dans le champ `requestId` du corps
         `problem+json`, dans les journaux, et dans les événements publiés par cet appel.
         Valeur libre : mets-en une reconnaissable, elle se retrouvera dans Redis.
-      schema: { type: string, exmaple: swagger-1 }
+      schema: { type: string, example: swagger-1 }
 
   schemas:
     CreateRegistrationInput:
       type: object
-      required: [eventId, endsAt]
+      required: [eventId]
       additionalProperties: false
       properties:
-        eventId: { type: string, format: uuid }
-        endsAt: { type: string, format: date-time }
-    
+        eventId: { type: string, format: uuid, description: Identifiant de l'événement cible. }
+
     Registration:
       type: object
-      required: [id, userId, eventId, endsAt]
+      required: [id, userId, eventId, endsAt, createdAt]
       properties:
         id: { type: string, format: uuid }
         userId: { type: string, format: uuid, description: Propriétaire, lu dans le JWT. }
+        eventId: { type: string, format: uuid, description: Identifiant de l'événement. }
         endsAt:
           type: string
           format: date-time
-        createdAt: { type: string, format: date-time}
+          description: Date de fin de l'événement (recopiée depuis `event` et maintenue via `event.updated`).
+        createdAt: { type: string, format: date-time }
 
     RegistrationPage:
       type: object
@@ -275,6 +286,7 @@ paths:
         requestId: { type: string }
 
     CheckReport:
+      type: object
       properties:
         status: { type: string, enum: [ok, error] }
         detail: { type: string }
