@@ -1,4 +1,4 @@
 node_modules/
 src/generated/
-src/infrastructure/database/migrations/*
 .env
+dist/
