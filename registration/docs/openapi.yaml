@@ -3,11 +3,305 @@ info:
   title: PolyBird — Registration API
   version: 1.0.0
   description: |
-    Les chemins seront ajoutés au fur et à mesure de l'implémentation.
-    Le modèle métier et les routes prévues sont décrits dans `domain-model.md`.
+    Service de PolyBird chargé de la gestion des inscriptions aux événements
+    (inscription, consultation, historique des événements passés et désinscription).
+
+    Il possède sa propre base PostgreSQL (`registrations`) et ne lit jamais la base
+    d'un autre service. Lors d'une inscription, il interroge `event` en HTTP pour
+    vérifier l'existence de l'événement et récupérer sa date de fin (`endsAt`). Il
+    publie `registration.created` et `registration.deleted` sur Redis Streams et
+    consomme `event.updated` et `event.deleted`.
+
+    **Modèle** — il n'y a pas de colonne `status` en base : la présence de la ligne
+    et la date `endsAt` déterminent l'état. Tant que `endsAt > now`, l'utilisateur
+    est inscrit et peut se désinscrire (suppression physique, permettant une
+    réinscription). Une fois `endsAt <= now`, l'inscription reste en base comme
+    historique en lecture seule (`DELETE` renvoie `409`). Un utilisateur ne peut
+    être inscrit qu'une seule fois à un même événement (contrainte unique
+    `(userId, eventId)`).
+
+    **Authentification** — toutes les routes métier sont protégées par JWT
+    (`Authorization: Bearer <jwt>`). `userId` est extrait exclusivement du claim
+    `sub` ; le rôle `admin` permet d'accéder aux inscriptions des autres
+    utilisateurs et de les supprimer.
+
+    Voir `docs/domain-model.md` pour le modèle complet et ses justifications.
+# L'ordre est celui du développement courant : le service écoute par défaut sur
+# 3004, donc c'est le premier choix du sélecteur de Swagger UI. Les deux autres
+# restent utiles depuis l'intérieur du réseau Docker et à travers le gateway.
+# Les routes /health, /ready et /docs surchargent `servers` sans /api/v1.
 servers:
-  - url: /api/v1
+  - url: http://localhost:3004/api/v1
+    description: Service en local (port par défaut)
+  - url: http://localhost:3000/api/v1
+    description: Service en conteneur (port interne, depuis le réseau Docker)
+  - url: http://localhost:8080/api/v1
+    description: À travers le gateway
 tags:
   - name: registrations
-    description: Inscriptions aux évènements
-paths: {}
+    description: Inscriptions aux événements
+  - name: exploitation
+    description: Sondes et documentation
+
+paths:
+  /registrations:
+    post: 
+      tags: [registrations]
+      summary: S'inscrire à un événement
+      description: |
+        Crée l'inscription, appelle `event` pour vérifier l'existence de l'événement.
+        Issues possibles : 
+
+        - Inscription possible → 
+        - Inscription refusée → 
+        - `event` injoignable après retries → 
+      operationId: createRegistration
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/RequestId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRegistrationInput' }
+      responses: 
+        '201':
+          description: Inscription créée
+          headers: 
+            Location:
+              schema: { type: string }
+              description: URL de la ressource créée
+          content: 
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+    get:
+      tags: [registrations]
+      summary: Lister les inscriptions
+      description : |
+        Un utilisateur ne voit que ses propres inscriptions.
+        Un admin voit tout, ou seulement le propriétaire désigné par `userId`.
+      operationId: listRegistrations
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, shema: { type: integer, minimum: 1, maximum: 100, default: 20} }
+        - name: sort
+          in: query
+          description: Champ, ou `-champ` pour le sens décroissant
+          schema:
+            type: string
+            enum: [createdAt, -createdAt, endsAt, -endsAt]
+            default: -createdAt
+        - name: userId
+          in: query
+          description: Filtre réservé au rôle admin ; ignoré pour un utilisateur non admin.
+          schema: { type: string, format: uuid }
+        - name: eventId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: timeframe
+          in: query
+          description: Filtre les événement passés (past) ou non terminés (uncoming).
+          schema:
+            type: string
+            enum: [past, uncoming]
+        - { $ref: '#/components/RequestId' }
+      responses:
+        '200':
+          description: Page de résultats
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /registrations/{id}: 
+    parameters:
+      - { $ref: '#/components/parameters/RegistrationId' }
+      - { $ref: '#/components/parameters/RequestId' }
+    get : 
+      tags: [registrations]
+      summary: Détail d'une inscription
+      description: Propriétaire ou admin
+      operationId: getRegistrations
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Inscription
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [registrations]
+      summary: Annulation d'une inscription
+      description: Propriétaire ou admin
+      operationId: deletaRegistration
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': {}
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  
+  /health:
+    servers: [{ url: http://localhost:3004 }]
+    get: 
+      tags: [exploitation]
+      summary: Liveness
+      description: Le processus répond. Publique, sonde Docker.
+      security: []
+      responses:
+        '200':
+          description: Vivant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  service: { type: string }
+  
+  /ready:
+    servers: [{ url: http://localhost/3004 }]
+    get:
+      tags: [exploitation]
+      summary: Readiness
+      description: Base et bus d'événements réellement testés ; `503` si l'un manque.
+      security: []
+      responses:
+        '200':
+          description: Prêt à servir
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessReport' }
+        '503':
+          description: Dépendance manquante
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessReport' }
+
+  /docs:
+    servers: [{ url: http://localhost:3004 }]
+    get:
+      tags: [exploitation]
+      summary: Cette documentation, servie par le service
+      security: []
+      responses:
+        '200': { description: Swagger UI }
+
+  components:
+    securitySchemes:
+      bearerAuth:
+        type: http
+        scheme: bearer
+        bearerFormat: JWT
+        description: |
+          HS256 signé avec le `JWT_SECRET` partagé de la plateforme. 
+          Claims lues :
+          `sub` (identifiant utilisateur, obligatoire) et `role` (`user` par défaut,
+          `admin`). 
+          Émis par `auth` ; le `userId` n'est jamais pris dans le corps.
+
+  parameters:
+    RegistrationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+    RequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: |
+        Identifiant de corrélation. 
+        Absent, le service en génère un ; 
+        présent, il est repris tel quel dans l'en-tête de la réponse, dans le champ `requestId` du corps
+        `problem+json`, dans les journaux, et dans les événements publiés par cet appel.
+        Valeur libre : mets-en une reconnaissable, elle se retrouvera dans Redis.
+      schema: { type: string, exmaple: swagger-1 }
+
+  schemas:
+    CreateRegistrationInput:
+      type: object
+      required: [eventId, endsAt]
+      additionalProperties: false
+      properties:
+        eventId: { type: string, format: uuid }
+        endsAt: { type: string, format: date-time }
+    
+    Registration:
+      type: object
+      required: [id, userId, eventId, endsAt]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid, description: Propriétaire, lu dans le JWT. }
+        endsAt:
+          type: string
+          format: date-time
+        createdAt: { type: string, format: date-time}
+
+    RegistrationPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Registration' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, description: Total filtré, indépendamment de la page. }
+
+    ReadinessReport:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        service: { type: string }
+        checks:
+          type: object
+          properties:
+            database: { $ref: '#/components/schemas/CheckReport' }
+            events: { $ref: '#/components/schemas/CheckReport' }
+        requestId: { type: string }
+
+    CheckReport:
+      properties:
+        status: { type: string, enum: [ok, error] }
+        detail: { type: string }
+
+    Problem:
+      type: object
+      description: RFC 9457 — format d'erreur unique de la plateforme.
+      properties:
+        type: { type: string, examples: [https://polybird/errors/registration-not-found] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string, description: Repris du `x-request-id` reçu, ou créé. }
+
+  responses:
+    Problem:
+      description: Erreur au format problem+json
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Jeton absent, invalide ou expiré
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
