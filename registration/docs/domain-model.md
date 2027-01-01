@@ -1,5 +1,5 @@
 # Modèle métier et données — service registration
-**Statut** : en cours de réalisation  
+**Statut** : implémenté  
 **Date** : 2026-11-21  
 **Responsable** : Ambre
 
@@ -49,10 +49,10 @@ Préfixe : /api/v1/registrations. Toutes les routes sont protégées par JWT (Au
 
 | Méthode | Route | Rôle | Codes |
 | --- | --- | --- | --- |
-| `POST` | `/` | Inscrit l'utilisateur (`sub`) à un événement | `201`, `400`, `401`, `404`, `409`, `503` |
-| `GET` | `/` | Liste paginée de ses inscription (admin : tous) | `200`, `401` |
-| `GET` | `/:id` | Détail d'une inscription (propriétaire ou admin) | `200`, `401`, `403`, `404` |
-| `DELETE` | `/:id` | Désinscription (suppression physique si événement non terminé) | `204`, `401`, `403`, `404`, `409` |
+| `POST` | `/` | Inscrit l'utilisateur (`sub`) à un événement | `201`, `400`, `401`, `404`, `409`, `502`, `503` |
+| `GET` | `/` | Liste paginée de ses inscriptions (admin : tous) | `200`, `400`, `401` |
+| `GET` | `/:id` | Détail d'une inscription (propriétaire ou admin) | `200`, `400`, `401`, `403`, `404` |
+| `DELETE` | `/:id` | Désinscription (suppression physique si événement non terminé) | `204`, `400`, `401`, `403`, `404`, `409` |
 | `GET` | `/health`, `/ready`, `/docs` | Exploitation / documentation | |
 
 ### Création
@@ -78,6 +78,7 @@ Content-Type: application/json
 - 400 si le corps de requête est invalide (eventId manquant ou non-UUID) ;
 - 404 si l'événement n'existe pas auprès du service event ;
 - 409 si l'utilisateur est déjà inscrit à cet événement ou si l'événement est déjà terminé ;
+- 502 si le service event rejette la requête (statut HTTP non-404, non-5xx, non-200) ;
 - 503 problem+json si le service event est injoignable après timeout et retries.
 
 ### Liste
@@ -112,14 +113,15 @@ Format application/problem+json :
 ```
 
 Types d'erreurs métier exposés :
-|Type|Code|Quand|
+| Type | Code | Quand |
 | --- | --- | --- |
-|event-not-found|404|L'événement ciblé n'existe pas dans le service event|
-|registration-not-found|404|L'identifiant d'inscription demandé n'existe pas|
-|forbidden|403|Tentative d'accès ou de suppression par un tiers non-admin  
-|already-registered|409|L'utilisateur est déjà inscrit à cet événement
-|event-already-ended|409|Tentative d'inscription ou de désinscription sur un événement passé|
-|upstream-unavailable|503|Le service event ne répond pas|
+| `event-not-found` | 404 | L'événement ciblé n'existe pas dans le service `event` |
+| `registration-not-found` | 404 | L'identifiant d'inscription demandé n'existe pas |
+| `forbidden` | 403 | Tentative d'accès ou de suppression par un tiers non-admin |
+| `already-registered` | 409 | L'utilisateur est déjà inscrit à cet événement |
+| `event-already-ended` | 409 | Tentative d'inscription ou de désinscription sur un événement passé |
+| `event-rejected` | 502 | Le service `event` a rejeté la requête (statut inattendu hors 200/404/5xx) |
+| `event-service-unavailable` | 503 | Le service `event` est injoignable après timeout et retries |
 
 ## 5. Événements (Redis Streams)
 Stream : `EVENTS_STREAM` (défaut `polybird:events`).  
@@ -132,10 +134,11 @@ Enveloppe : `{ id, type, occurredAt, requestId?, payload }`, sérialisée dans l
 |Publie|registration.created|{ registrationId, userId, eventId, createdAt }|`notification` confirme l'inscription, `event` met à jour son compteur|
 |Publie|registration.deleted|{ registrationId, userId, eventId, deletedAt }|libère une place / met à jour le compteur|
 
-- Consumer group : `registration` (`XGROUP CREATE ... MKSTREAM`).
+- Consumer group : `registration` (`XGROUP CREATE ... '0' MKSTREAM`).
 - `XREADGROUP ... >`, `XACK` après traitement réussi, `XAUTOCLAIM` des orphelins.
-- Les traitements consommateurs (event.updated et event.deleted) sont idempotents : si aucune inscription ne correspond à eventId, l'opération est un no-op et le message est acquitté.
-- requestId est repris du x-request-id de la requête HTTP d'origine et propagé dans les événements publiés (registration.created, registration.deleted).
+- Les enveloppes illisibles ou payloads invalides sont envoyés vers le stream dead-letter `<EVENTS_STREAM>:dead` (`polybird:events:dead`) puis acquittés.
+- Les traitements consommateurs (`event.updated` et `event.deleted`) sont idempotents : si aucune inscription ne correspond à `eventId`, l'opération est un no-op et le message est acquitté.
+- `requestId` est repris du `x-request-id` de la requête HTTP d'origine et propagé dans les événements publiés (`registration.created`, `registration.deleted`).
 
 ## 6. Base de données
 Base PostgreSQL dédiée, schéma Prisma :
@@ -165,10 +168,11 @@ model Registration {
 ### Flux 1 : Inscription
 1. `POST /api/v1/registrations` avec `{ eventId }` et le Bearer token.
 2. Le guard extrait `sub` (`userId`) et `role`.   
-3. Le cas d'usage appelle `GET {EVENT_URL}/api/v1/events/:eventId` avec `x-request-id` (timeout + retry) :   
-    - `404` → renvoie `404 EventNotFound` ;
-    - injoignable / timeout → renvoie `503 ServiceUnavailable` ;   
-    - `200` → vérifie que `endsAt > now` (sinon `409 EventAlreadyEnded`).
+3. Le cas d'usage appelle `GET {EVENT_URL}/events/:eventId` avec `authorization` et `x-request-id` (timeout + retry) :   
+    - `404` → renvoie `404 event-not-found` ;
+    - statut non-200 / non-404 / non-5xx → renvoie `502 event-rejected` ;
+    - injoignable / timeout / 5xx après retries → renvoie `503 event-service-unavailable` ;   
+    - `200` → vérifie que `endsAt > now` (sinon `409 event-already-ended`).
 4. Insertion en base avec `endsAt = event.endsAt` (si violation `@@unique`, renvoie `409 AlreadyRegistered`).
 5. Publication de registration.created sur Redis Streams et réponse 201 avec `Location`
 
