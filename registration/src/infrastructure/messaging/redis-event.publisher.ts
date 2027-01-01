@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { RedisService } from "./redis.service.js";
 import { EventPublisher } from "../../contexts/registration/domain/event-publisher.js";
 import { DomainEvent } from "../../shared/domain-event.js";
@@ -7,7 +7,7 @@ import { DomainEvent } from "../../shared/domain-event.js";
 export class RedisEventPublisher implements EventPublisher {
     private readonly logger = new Logger(RedisEventPublisher.name);
 
-    constructor(private readonly redis: RedisService) {}
+    constructor(@Inject(RedisService) private readonly redis: RedisService) {}
 
     async publish(event: DomainEvent): Promise<void> {
         try{

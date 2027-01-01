@@ -31,7 +31,7 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
     private loop: Promise<void> | undefined;
 
     constructor(
-        private readonly redis: RedisService,
+        @Inject(RedisService) private readonly redis: RedisService,
         @Inject(DeleteRegistrationsOnEventDeleted) private readonly onEventDeleted: DeleteRegistrationsOnEventDeleted,
         @Inject(UpdateRegistrationsOnEventUpdated) private readonly onEventUpdated: UpdateRegistrationsOnEventUpdated,
     ) {}

@@ -22,7 +22,7 @@ interface ReadinessReport {
 export class HealthController {
     constructor(
         @Inject(PrismaClient) private readonly prisma: PrismaClient,
-        private readonly redis: RedisService,
+        @Inject(RedisService) private readonly redis: RedisService,
     ) {}
 
     @Public()
