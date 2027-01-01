@@ -21,7 +21,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "db:seed": "tsx --env-file=.env src/infrastructure/database/seed.ts"
+    "db:seed": "tsx --env-file=.env src/infrastructure/database/seed.ts",
+    "dev:token": "tsx --env-file=.env scripts/dev-token.ts"
   },
   "license": "CC-BY-SA-4.0",
   "dependencies": {
