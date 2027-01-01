@@ -16,7 +16,7 @@ les faits métier sur Redis Streams.
 
 **Domaine et cas d'usage**, sans dépendance à un framework : entité `Registration` et
 règle `canBeCancelled`, erreurs métier portant leur code HTTP (`EventNotFound`,
-`RegistrationNotFound`, `ForbiddenAction`, `AlreadyRegistered`, `NotRegistered`,
+`RegistrationNotFound`, `ForbiddenAction`, `AlreadyRegistered`,
 `EventAlreadyEnded`, `EventServiceUnavailable`), cas d'usage `CreateRegistration`,
 `DeleteRegistration`, `GetRegistration`, `ListRegistrations`, et gestionnaires
 `UpdateRegistrationsOnEventUpdated` / `DeleteRegistrationsOnEventDeleted`.
@@ -215,7 +215,7 @@ Le gateway doit router `/api/v1/registrations` vers `registration:3000` et expos
 
 | Variable | Défaut | Rôle |
 | --- | --- | --- |
-| `PORT` | `3004` | port d'écoute du service |
+| `PORT` | `3000` | port d'écoute du service (`3004` dans `.env.example` pour le dev local) |
 | `SERVICE_NAME` | `registration` | nom retourné par `/health` et `/ready` |
 | `LOG_LEVEL` | `info` | niveau de logs pino |
 | `DATABASE_URL` | — | URL PostgreSQL dédiée (`localhost:5433` en local avec `compose.yml`) |
@@ -246,7 +246,7 @@ registration/
 │   │       ├── persistence/            # adaptateur Prisma du repository
 │   │       └── event/                  # adaptateur HTTP vers le service event
 │   ├── infrastructure/
-│   │   ├── database/                   # schéma Prisma, migrations, seed, PrismaService
+│   │   ├── database/                   # schéma Prisma, migrations, PrismaService
 │   │   ├── http/                       # guard JWT, filtre problem+json, pipe Zod, health/ready
 │   │   └── messaging/                  # publisher et consumer Redis Streams
 │   └── shared/                         # erreurs et types partagés
@@ -272,7 +272,7 @@ registration/
 ```bash
 npm run lint && npm run typecheck && npm run build
 npm test | test:db | test:e2e
-npm run db:generate | db:migrate | db:deploy | db:studio | db:seed
+npm run db:generate | db:migrate | db:deploy | db:studio
 npm run dev:token -- --sub <uuid> [--role admin] [--ttl 3600]
 ```
 

@@ -48,23 +48,11 @@ export class AlreadyRegistered extends DomainError {
     }
 }
 
-/** Un utilisateur ne peut pas de désinscrire d'un évènement auquel il n'est pas inscrit */
-export class NotRegistered extends DomainError {
-    constructor(userId: string, eventId: string){
-        super(
-            `User with id ${userId} is not registered to the event with id ${eventId}`,
-            409,
-            'NOT_REGISTERED',
-            'Not Registered'
-        )
-    }
-}
-
-/**  Un utilisateur ne peut pas se désinscrire ou s'inscrire à un évènement déjà terminé */
+/** Un utilisateur ne peut pas s'inscrire ou se désinscrire d'un évènement déjà terminé */
 export class EventAlreadyEnded extends DomainError {
     constructor(userId: string, eventId: string){
         super(
-            `User with id ${userId} cannot cancel their registration for the event with id ${eventId} as it has already ended`,
+            `Event with id ${eventId} has already ended for user ${userId}`,
             409,
             'EVENT_ALREADY_ENDED',
             'Event Already Ended'

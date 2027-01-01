@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-# ---------- 2. build : client Prisma + compilation TypeScript. Sert aussi de "job" de migration/seed (target: build)
+# ---------- 2. build : client Prisma + compilation TypeScript. Sert aussi de "job" de migration (target: build)
 FROM deps AS build
 # prisma generate ne se connecte pas à la base, mais prisma.config.ts exige la variable : valeur factice au build
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
@@ -28,7 +28,7 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/docs ./docs
 COPY --chown=node:node package.json ./
 USER node
-EXPOSE 3004
+EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
-  CMD wget -qO- http://localhost:3004/health || exit 1
+  CMD wget -qO- http://localhost:3000/health || exit 1
 CMD ["node", "dist/main.js"]
