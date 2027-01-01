@@ -67,22 +67,25 @@ cd registration
 npm test          # tests unitaires et tests rapides (sans base ni Redis)
 ```
 
-Pour les tests d'intégration et de bout en bout, il faut passer **`DATABASE_URL`**
-(sinon `tests/setup/env.ts` utilise un port factice `55999`, ce qui fait échouer les
-appels base de données avec une erreur `500`) :
+Pour les tests d'intégration et de bout en bout, il faut passer **`TEST_DATABASE_URL`**
+pour `test:db` et **`DATABASE_URL`** pour `test:e2e` (sinon `tests/setup/env.ts` utilise
+un port factice `55999`, ce qui fait échouer les appels base de données avec une erreur
+`500`) :
 
 **Git Bash :**
 
 ```bash
-DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration npm run test:db
+TEST_DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration npm run test:db
 DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration npm run test:e2e
 ```
 
 **PowerShell :**
 
 ```powershell
-$env:DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration"
+$env:TEST_DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration"
 npm run test:db
+
+$env:DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration"
 npm run test:e2e
 ```
 

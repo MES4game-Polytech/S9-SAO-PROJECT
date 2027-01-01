@@ -1,12 +1,13 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { z } from "zod";
 import { EventServiceUnavailable, EventSummary, type EventCallContext, type EventGateway } from "../../domain/event-gateway.js";
 import { config } from "../../../../config.js";
 import { DomainError } from "../../../../shared/domain-error.js";
 
-interface EventResource {
-    id: string;
-    endsAt: string;
-}
+const EventResourceSchema = z.object({
+    id: z.string().min(1).optional(),
+    endsAt: z.iso.datetime({ offset: true }),
+});
 
 const RETRY_BACKOFF_MS = 200;
 
@@ -74,11 +75,16 @@ export class HttpEventGateway implements EventGateway {
             throw new EventRejected(`event rejected the request (${response.status}) : ${detail}`);
         }
 
-        const event = (await response.json()) as EventResource;
+        const rawBody: unknown = await response.json().catch(() => undefined);
+        const parsed = EventResourceSchema.safeParse(rawBody);
+
+        if (!parsed.success) {
+            throw new EventRejected(`event returned an invalid payload for ${eventId}`);
+        }
 
         return {
             id: eventId,
-            endsAt: new Date(event.endsAt),
+            endsAt: new Date(parsed.data.endsAt),
         };
     }
 }

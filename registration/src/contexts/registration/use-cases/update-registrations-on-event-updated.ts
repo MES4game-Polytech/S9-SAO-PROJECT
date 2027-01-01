@@ -5,7 +5,7 @@ export class UpdateRegistrationsOnEventUpdated {
     constructor(private readonly registrations: RegistrationRepository) {}
 
     async execute(payload: EventUpdatedPayload): Promise<number>{
-        const count = this.registrations.updateEndsAtByEventId(payload.eventId, new Date(payload.endsAt));
+        const count = await this.registrations.updateEndsAtByEventId(payload.eventId, new Date(payload.endsAt));
         return count;
     }
 }

@@ -174,4 +174,11 @@ describe("HttpEventGateway", () => {
         await expect(gateway.getById(EVENT_ID)).rejects.toBeInstanceOf(EventRejected);
         expect(received).toHaveLength(1);
     });
+
+    it("lève EventRejected sans retry si la réponse 200 est invalide", async () => {
+        replies.push({ status: 200, body: { id: EVENT_ID, endsAt: "not-a-date" } });
+
+        await expect(gateway.getById(EVENT_ID)).rejects.toBeInstanceOf(EventRejected);
+        expect(received).toHaveLength(1);
+    });
 });
