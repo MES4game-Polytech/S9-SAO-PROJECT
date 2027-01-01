@@ -9,6 +9,7 @@ services:
       - "5433:5432"
     volumes:
       - registration-pgdata:/var/lib/postgresql/data
+      - ./registration/scripts/db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U polybird -d registration"]
       interval: 5s

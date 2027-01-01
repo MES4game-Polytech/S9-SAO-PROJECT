@@ -67,25 +67,33 @@ cd registration
 npm test          # tests unitaires et tests rapides (sans base ni Redis)
 ```
 
-Pour les tests d'intégration et de bout en bout, il faut passer **`TEST_DATABASE_URL`**
-pour `test:db` et **`DATABASE_URL`** pour `test:e2e` (sinon `tests/setup/env.ts` utilise
-un port factice `55999`, ce qui fait échouer les appels base de données avec une erreur
-`500`) :
+Pour les tests d'intégration et de bout en bout, utilise la base dédiée
+**`registration_test`** (créée au premier démarrage du conteneur via
+`scripts/db/01-test-database.sh`, car ces suites vident la table avec `deleteMany()`).
+Passe **`TEST_DATABASE_URL`** pour `test:db` et **`DATABASE_URL`** pour `test:e2e`
+(sinon `tests/setup/env.ts` utilise un port factice `55999`, ce qui fait échouer les
+appels base de données avec une erreur `500`) :
+
+> Si ton volume `registration-pgdata` existait déjà avant l'ajout du script :
+> `docker compose exec registration-db psql -U polybird -d postgres -c "CREATE DATABASE registration_test OWNER polybird;"`
 
 **Git Bash :**
 
 ```bash
-TEST_DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration npm run test:db
-DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration npm run test:e2e
+DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration_test npm run db:deploy
+TEST_DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration_test npm run test:db
+DATABASE_URL=postgresql://polybird:polybird@localhost:5433/registration_test npm run test:e2e
 ```
 
 **PowerShell :**
 
 ```powershell
-$env:TEST_DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration"
+$env:DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration_test"
+npm run db:deploy
+
+$env:TEST_DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration_test"
 npm run test:db
 
-$env:DATABASE_URL="postgresql://polybird:polybird@localhost:5433/registration"
 npm run test:e2e
 ```
 
