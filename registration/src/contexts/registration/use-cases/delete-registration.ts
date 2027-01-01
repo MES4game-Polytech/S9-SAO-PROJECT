@@ -31,6 +31,8 @@ export class DeleteRegistration {
         if(!registration.canBeCancelled(now)) 
             throw new EventAlreadyEnded(registration.userId, registration.eventId);
 
+        /* Si une autre requête (ou `event.deleted`) a déjà supprimé la ligne entre
+           findById et deleteById, on s'arrête ici pour ne pas émettre deux événements. */
         const deleted = await this.registrations.deleteById(registration.id)
         if(!deleted){
             throw new RegistrationNotFound(registration.id);

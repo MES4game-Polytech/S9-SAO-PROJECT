@@ -21,6 +21,9 @@ export class CreateRegistration {
     ) {}
 
     async execute(command: CreateRegistrationCommand): Promise<Registration> {
+        /* Vérification locale avant l'appel HTTP vers `event` pour éviter un appel
+           réseau inutile sur un doublon évident ; en cas de course concurrente, la
+           contrainte unique PostgreSQL tranche à la création. */
         const existing = await this.registrations.findByUserAndEvent(command.userId, command.eventId);
         if(existing){
             throw new AlreadyRegistered(command.userId, command.eventId);

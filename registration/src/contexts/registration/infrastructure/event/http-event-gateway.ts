@@ -22,6 +22,8 @@ export class HttpEventGateway implements EventGateway {
             try {
                 return await this.attempt(eventId, context);
             } catch (error) {
+                /* Un rejet explicite (4xx ou payload invalide) n'est pas une panne transitoire :
+                   réessayer ne ferait que répéter la même erreur. */
                 if (error instanceof EventRejected) {
                     throw error;
                 }

@@ -26,7 +26,9 @@ interface StreamMessage {
 @Injectable()
 export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(EventEventsConsumer.name);
-    private readonly consumerName = `${config.SERVICE_NAME}-${process.pid}-${randomUUID().slice(0, 8)}`;
+    /* Dans un conteneur, le PID est presque toujours 1 : le suffixe aléatoire
+       évite que deux répliques partagent le même nom de consommateur dans le PEL. */
+    private readonly consumerName = `${config.SERVICE_NAME}-${process.pid}-${randomUUID().slice(0, 8)}`; 
     private running = false;
     private loop: Promise<void> | undefined;
 
@@ -44,16 +46,20 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
     async onModuleDestroy(): Promise<void> {
         this.running = false;
+        // La lecture bloquante rend la main après READ_BLOCK_MS au plus.
         await this.loop;
     }
 
     private async ensureConsumerGroup(): Promise<void> {
         try {
+            /* Offset '0' (et non '$') pour ne rien manquer au premier démarrage ;
+               le rejeu est sûr car les gestionnaires sont idempotents. */
             await this.redis.client.xGroupCreate(this.redis.stream, this.redis.consumerGroup, '0', {
                 MKSTREAM: true,
             });
             this.logger.log(`groupe ${this.redis.consumerGroup} créé sur ${this.redis.stream}`);
         }catch (error) {
+            // BUSYGROUP est normal lors d'un redémarrage ou d'une seconde réplique.
             if(isBusyGroup(error)){
                 this.logger.log(`groupe ${this.redis.consumerGroup} déjà présent`);
                 return;
@@ -68,6 +74,7 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
                 await this.reclaimsOrphans();
                 await this.readNew();
             } catch(error) {
+                // Redis indisponible : on patiente et on réessaie sans faire tomber le serveur HTTP.
                 this.logger.error({ err: error }, 'lecture du stream interrompue');
                 await sleep(READ_BLOCK_MS);
             }
@@ -112,6 +119,8 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
         const envelope = parseEnvelope(fields.event);
 
         if(!envelope?.type) {
+            /* Enveloppe illisible : on l'écarte en dead-letter et on acquitte pour éviter
+               qu'elle ne bloque ou n'empoisonne la lecture des messages suivants. */
             await this.deadLetter(message.id, fields, 'enveloppe illisible');
             return;
         }
@@ -131,6 +140,8 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
         const { eventId } = payload.data as { eventId: string };
 
         if (!estUnIdentifiantPouvantNousAppartenir(eventId)) {
+            /* Stream partagé : un `event.*` non-UUID ne nous concerne pas ; acquittement
+               silencieux plutôt qu'un dead-letter inutile. */
             this.logger.debug({ streamId: message.id, eventId }, 'event.* ne nous concernant pas');
             await this.ack(message.id);
             return;
@@ -149,6 +160,8 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
             await this.ack(message.id)
         }catch(error) {
+            /* Panne technique : pas de XACK, le message reste dans le PEL et sera
+               repris par XAUTOCLAIM (traitement idempotent). */
             this.logger.error({ err: error, streamId: message.id, eventType: envelope.type }, 'traitement en échec');
         }
     }
@@ -191,6 +204,8 @@ export class EventEventsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 }
 
+/* `eventId` est validé comme chaîne non vide (et non UUID) : le stream étant partagé,
+   le test UUID plus haut distingue « pas pour nous » d'un payload malformé. */
 const PAYLOADS_ATTENDUS: Record<string, z.ZodType> = {
     [EVENT_EVENT_TYPES.DELETED]: z.object({
         eventId: z.string().min(1),

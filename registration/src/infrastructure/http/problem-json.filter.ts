@@ -75,6 +75,8 @@ function describe(exception: unknown): ProblemFields {
         };
     }
 
+    /* Erreur inattendue : message générique côté client (pas de fuite interne),
+       cause complète conservée uniquement dans les logs serveur. */
     return {
         status: 500,
         slug: 'internal-error',

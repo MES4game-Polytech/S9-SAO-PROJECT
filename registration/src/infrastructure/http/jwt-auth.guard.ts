@@ -64,6 +64,7 @@ function bearerToken(req: Request): string | undefined {
     return header?.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : undefined;
 }
 
+// Moindre privilège : tout rôle absent ou inconnu est ramené à `user`.
 function roleOf(role: string | undefined): AuthenticatedUser['role'] {
     return role === 'admin' ? 'admin' : 'user';
 }

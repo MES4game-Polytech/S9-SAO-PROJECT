@@ -21,6 +21,10 @@ export class RedisEventPublisher implements EventPublisher {
                 `publié sur ${this.redis.stream}`,
             );
         } catch (error) {
+            /* publish() est appelé après l'écriture en base. Propager l'erreur
+               transformerait un succès en 500 : le client relancerait et recevrait
+               409 sans savoir si l'inscription existe. Sans outbox, l'événement est
+               journalisé et perdu mais la base reste la source de vérité. */
             this.logger.error(
                 { err: error, eventType: event.type, eventId: event.id, requestId: event.requestId },
                 "publication échouée : la transition est écrite, le fait n'a pas été émis",

@@ -25,6 +25,7 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
                 },
             });
         } catch (error) {
+            // Filet contre les requêtes concurrentes entre findByUserAndEvent et create.
             if (isUniqueViolation(error)){
                 throw new AlreadyRegistered(props.userId, props.eventId);
             }
@@ -81,6 +82,7 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
             ),
         };
 
+        // Même transaction pour garantir la cohérence entre les éléments retournés et `total`.
         const [rows, total] = await this.prisma.$transaction([
             this.prisma.registration.findMany({
                 where: where,
